@@ -326,6 +326,8 @@ VKShaderCache::VKShaderCache() = default;
 
 VKShaderCache::~VKShaderCache()
 {
+	if (m_ab_writer.joinable())
+		m_ab_writer.join();
 	CloseShaderCache();
 	FlushPipelineCache();
 	ClosePipelineCache();
@@ -383,6 +385,7 @@ VkPipelineCache VKShaderCache::GetPipelineCache(bool set_dirty /*= true*/)
 		return VK_NULL_HANDLE;
 
 	m_pipeline_cache_dirty |= set_dirty;
+	m_ab_asked += set_dirty;
 	return m_pipeline_cache;
 }
 
@@ -570,6 +573,51 @@ bool VKShaderCache::ReadExistingPipelineCache()
 	}
 
 	return true;
+}
+
+void VKShaderCache::AbKeepPipelines()
+{
+	const auto now = std::chrono::steady_clock::now();
+	if (m_ab_seen != m_ab_asked)
+	{
+		// at least once in twenty seconds, also while new ones keep coming
+		if (m_ab_when == std::chrono::steady_clock::time_point{} || now - m_ab_when < std::chrono::seconds(20))
+		{
+			if (m_ab_when == std::chrono::steady_clock::time_point{})
+				m_ab_when = now;
+			m_ab_seen = m_ab_asked;
+			return;
+		}
+	}
+	else if (m_ab_when == std::chrono::steady_clock::time_point{} || now - m_ab_when < std::chrono::seconds(6))
+		return;
+	if (m_ab_writing.load(std::memory_order_acquire) || m_pipeline_cache == VK_NULL_HANDLE || m_pipeline_cache_filename.empty())
+		return;
+	if (m_ab_writer.joinable())
+		m_ab_writer.join();
+	m_ab_seen = m_ab_asked;
+	m_ab_when = {};
+	m_ab_writing.store(true, std::memory_order_release);
+	m_ab_writer = std::thread([this, device = GSDeviceVK::GetInstance()->GetDevice(), cache = m_pipeline_cache, file = m_pipeline_cache_filename]() {
+		size_t size = 0;
+		std::vector<u8> data;
+		if (vkGetPipelineCacheData(device, cache, &size, nullptr) == VK_SUCCESS)
+		{
+			data.resize(size);
+			// a pipeline made in between makes it larger: then only what fits is there, which is whole all the same
+			const VkResult res = vkGetPipelineCacheData(device, cache, &size, data.data());
+			data.resize(res == VK_SUCCESS || res == VK_INCOMPLETE ? size : 0);
+		}
+		if (!data.empty())
+		{
+			const std::string made = file + ".new";
+			const bool written = FileSystem::WriteBinaryFile(made.c_str(), data.data(), data.size());
+			if (!written || !FileSystem::RenamePath(made.c_str(), file.c_str()))
+				FileSystem::WriteBinaryFile(file.c_str(), data.data(), data.size());
+			std::fprintf(stderr, "[gs] %zu bytes of pipelines kept for the next start\n", data.size());
+		}
+		m_ab_writing.store(false, std::memory_order_release);
+	});
 }
 
 bool VKShaderCache::FlushPipelineCache()

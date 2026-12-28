@@ -7,6 +7,9 @@
 
 #include "common/HashCombine.h"
 
+#include <atomic>
+#include <chrono>
+#include <thread>
 #include <cstdio>
 #include <memory>
 #include <optional>
@@ -28,6 +31,10 @@ public:
 
 	/// Writes pipeline cache to file, saving all newly compiled pipelines.
 	bool FlushPipelineCache();
+
+	/// Once a picture. Writes the pipelines to the disk on a thread of its own, some seconds after the last new one: a console's title is ended
+	/// from outside, and what is only written at the end would then be made again in every session, with a hitch for each.
+	void AbKeepPipelines();
 
 	VkShaderModule GetVertexShader(std::string_view shader_code);
 	VkShaderModule GetFragmentShader(std::string_view shader_code);
@@ -97,6 +104,10 @@ private:
 
 	VkPipelineCache m_pipeline_cache = VK_NULL_HANDLE;
 	bool m_pipeline_cache_dirty = false;
+	u64 m_ab_asked = 0, m_ab_seen = 0; // how often a pipeline was made
+	std::chrono::steady_clock::time_point m_ab_when{};
+	std::thread m_ab_writer;
+	std::atomic<bool> m_ab_writing{false};
 };
 
 extern std::unique_ptr<VKShaderCache> g_vulkan_shader_cache;

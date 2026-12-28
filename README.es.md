@@ -83,7 +83,8 @@ ahí están tus partidas y ajustes.
 | Generación de fotogramas | El juego dibuja 30 imágenes por segundo, como en PS2. Esto crea imágenes intermedias en la GPU para llegar a 60 o 120. Añade un poco de retraso (unos 17 a 25 ms). Las barras y los textos quedan fuera, así que no se mueven |
 | Salida a 120 Hz | Se usa si la pantalla la acepta; si no, 60 Hz. Se aplica al volver a abrir el juego |
 
-Un `userdata/settings.ini` antiguo conserva sus valores: vuelve a elegir la calidad después de actualizar.
+Lo que cambias en la consola se guarda en `userdata/player.ini`, y copiar la carpeta otra vez no lo toca. Si después cambias un ajuste en el
+builder, ese reemplaza al de la consola.
 
 ## Problemas
 

@@ -110,7 +110,8 @@ The game's own language is chosen in the builder.
 | Frame generation | The game draws 30 pictures a second, as on the PS2. This makes pictures in between on the GPU, for 60 or 120 a second. It adds a little delay (about 17 to 25 ms); turn it off for the quickest response. Status bars and texts are kept out of it, so they stay still |
 | 120 Hz output | Used when the display accepts it, otherwise 60 Hz. Takes effect at the next start |
 
-An older `userdata/settings.ini` keeps its own values, so choose the preset again after an update.
+What you change on the console is kept in `userdata/player.ini`, which copying the folder again does not touch. A setting you change in the builder
+afterwards replaces the console's.
 
 The builder and the console's screen are in 15 languages and start in your system's language, or in English when it is not one of them:
 English, 简体中文, हिन्दी, Español, Français, العربية, বাংলা, Português, Русский, اردو, Bahasa Indonesia, Deutsch, 日本語, 한국어, Türkçe.
@@ -123,7 +124,8 @@ Except for English, no native speaker has checked them yet. Corrections are welc
 | eboot.bin | The title, with the code compiled from your disc |
 | sce_sys/, sce_module/ | Title metadata, icon, backgrounds and runtime module |
 | gamedata/ | Your disc image and what the title needs to start |
-| userdata/settings.ini | Settings |
+| userdata/settings.ini | Settings chosen in the builder |
+| userdata/player.ini | Settings changed on the console |
 | userdata/memcard.ps2 | Your saves |
 | logs/game.log, logs/startup.log | Logs: attach both when you report a problem. If the title stops, a notification shows the last lines |
 

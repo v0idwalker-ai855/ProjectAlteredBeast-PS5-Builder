@@ -465,6 +465,38 @@ void main()
 }
 #endif
 
+#ifdef PASS_CALM
+// Limbs that swing, thin things and what was hidden a moment ago have no motion to be found, and a picture made of such pieces tears them. There
+// one of the two pictures is taken as it is, only moved along with everything around: this is that motion, without steps, and where to do it.
+// tex0 = F, tex1 = B, tex2 = SELECT's
+void main()
+{
+	const ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+	if (any(greaterThanEqual(p, ivec2(size)))) return;
+	const vec2 here = vec2(p) * 4.0 + 2.0;
+	const ivec2 last = textureSize(tex2, 0) - 1, blocks = textureSize(tex0, 0) - 1;
+	vec2 sum = vec2(0.0);
+	float weight = 0.0, bad = 0.0;
+	for (int y = -4; y <= 4; y++)
+		for (int x = -4; x <= 4; x++)
+		{
+			const vec2 o = vec2(x, y) * 6.0, at = here + o;
+			if (any(lessThan(at, vec2(0.0))) || any(greaterThanEqual(at, base))) continue;
+			const float g = exp(-dot(o, o) / 400.0);
+			const vec4 s = texelFetch(tex2, clamp(ivec2(at / 2.0), ivec2(0), last), 0);
+			sum += s.xy * g;
+			weight += g;
+			if (s.w < 0.0) continue; // stands still
+			const vec4 f = texelFetch(tex0, clamp(ivec2((at + (1.0 - t) * s.xy) / 4.0), ivec2(0), blocks), 0);
+			const vec4 b = texelFetch(tex1, clamp(ivec2((at - t * s.xy) / 4.0), ivec2(0), blocks), 0);
+			const float lost = max(f.w > 0.012 ? f.z : 0.0, b.w > 0.012 ? b.z : 0.0);
+			bad += g * max(smoothstep(0.025, 0.055, (1.0 - s.w) / 12.0), smoothstep(0.008, 0.022, lost));
+		}
+	weight = max(weight, 0.001);
+	imageStore(outVector, p, vec4(sum / weight, smoothstep(0.05, 0.22, bad / weight), 1.0));
+}
+#endif
+
 #ifdef PASS_SYNTH // the picture at time t. tex0 = prev, tex1 = cur (whole pictures), tex2 = SELECT's, tex3 = DISPLAY's
 bool onDisplay(vec2 at) { return textureLod(tex3, at, 0.0).r > 0.01; }
 void main()
@@ -505,6 +537,8 @@ void main()
 		weight += w;
 	}
 	vec3 c = sum / weight;
+	const vec4 calm = textureLod(tex5, uv, 0.0);
+	if (calm.z > 0.004) c = mix(c, t < 0.5 ? textureLod(tex0, uv - t * calm.xy / base, 0.0).rgb : textureLod(tex1, uv + (1.0 - t) * calm.xy / base, 0.0).rgb, calm.z);
 	if (same && still > 0.2) c = now;
 	if (arg.x != 0)
 	{

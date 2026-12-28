@@ -9,7 +9,7 @@ namespace
 {
 	constexpr std::uint32_t kTextures = 6, kBindings = 13;
 	constexpr std::uint32_t kBins = 48 * 48, kMaxColumns = 1000, kMaxRows = 800; // block numbers must fit 16 bits (framegen.glsl, SPLAT)
-	constexpr const char* kNames[] = {"COPY", "LUMA", "COMPARE", "DOWN", "MOTION", "SMOOTH", "STATS", "DECIDE", "DISPLAY", "SPLAT", "SELECT", "SYNTH"};
+	constexpr const char* kNames[] = {"COPY", "LUMA", "COMPARE", "DOWN", "MOTION", "SMOOTH", "STATS", "DECIDE", "DISPLAY", "SPLAT", "SELECT", "CALM", "SYNTH"};
 	std::uint32_t up(std::uint32_t a, std::uint32_t b) { return (a + b - 1) / b; }
 }
 
@@ -149,7 +149,7 @@ void FrameGen::FreePictures()
 	for (auto& f : m_field)
 		for (Image& i : f)
 			Free(i);
-	Free(m_smooth[0]), Free(m_smooth[1]), Free(m_near), Free(m_front), Free(m_select), Free(m_display), Free(m_probe), Free(m_full);
+	Free(m_smooth[0]), Free(m_smooth[1]), Free(m_near), Free(m_front), Free(m_select), Free(m_display), Free(m_probe), Free(m_full), Free(m_calm);
 	m_w = m_h = 0;
 	Reset();
 }
@@ -171,7 +171,7 @@ bool FrameGen::Resize(std::uint32_t w, std::uint32_t h)
 		ok = ok && Make(i, up(lw, 4), up(lh, 4), VK_FORMAT_R16G16B16A16_SFLOAT);
 	for (Picture& p : m_picture)
 		ok = ok && Make(p.color, w, h, VK_FORMAT_R8G8B8A8_UNORM);
-	ok = ok && Make(m_full, w, h, VK_FORMAT_R8G8B8A8_UNORM);
+	ok = ok && Make(m_full, w, h, VK_FORMAT_R8G8B8A8_UNORM) && Make(m_calm, m_near.w, m_near.h, VK_FORMAT_R16G16B16A16_SFLOAT);
 	for (int l = 0; ok && l < LEVELS; l++, lw = std::max(lw / 2, 8u), lh = std::max(lh / 2, 8u))
 		for (int k = 0; k < 2; k++)
 			ok = ok && Make(m_picture[k].luma[l], lw, lh, VK_FORMAT_R32_SFLOAT) && Make(m_field[k][l], up(lw, 4), up(lh, 4), VK_FORMAT_R16G16B16A16_SFLOAT);
@@ -338,7 +338,7 @@ std::uint32_t FrameGen::Push(VkCommandBuffer cmd, VkImageView picture, std::uint
 		}
 		for (const auto& f : m_field)
 			for (const Image& i : f) add(i);
-		for (const Image* i : {&m_smooth[0], &m_smooth[1], &m_near, &m_front, &m_select, &m_display, &m_probe, &m_full}) add(*i);
+		for (const Image* i : {&m_smooth[0], &m_smooth[1], &m_near, &m_front, &m_select, &m_display, &m_probe, &m_full, &m_calm}) add(*i);
 		vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, n, all.data());
 	}
 
@@ -434,10 +434,14 @@ void FrameGen::Generate(VkCommandBuffer cmd, std::uint32_t i, VkImageView out)
 		b.near_ = m_near.view, b.front = m_front.view, b.vector = m_select.view;
 		Run(cmd, SELECT, b, c, m_select.w, m_select.h);
 		Barrier(cmd);
+		Bind q{};
+		q.tex[0] = m_smooth[0].view, q.tex[1] = m_smooth[1].view, q.tex[2] = m_select.view, q.vector = m_calm.view;
+		Run(cmd, CALM, q, c, m_calm.w, m_calm.h);
+		Barrier(cmd);
 		m_done = t;
 	}
 	Bind b{};
-	b.tex[0] = prev.color.view, b.tex[1] = cur.color.view, b.tex[2] = m_select.view, b.tex[3] = m_display.view, b.tex[4] = (m_apart ? m_full : cur.color).view, b.color = out;
+	b.tex[0] = prev.color.view, b.tex[1] = cur.color.view, b.tex[2] = m_select.view, b.tex[3] = m_display.view, b.tex[4] = (m_apart ? m_full : cur.color).view, b.tex[5] = m_calm.view, b.color = out;
 	c.arg[0] = m_apart;
 	Run(cmd, SYNTH, b, c, m_w, m_h);
 }
