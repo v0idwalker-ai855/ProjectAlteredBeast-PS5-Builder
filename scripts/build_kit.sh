@@ -14,7 +14,7 @@ cp -rL "$P/sdk/target/include/." "$kit/include/sdk/"
 cp "$root"/port/runtime/include/ps2/*.hpp "$kit/include/ps2/"
 # every library of the title except the game's own code; names of debug information removed
 for lib in native host runtime gs glsl; do llvm-strip-18 -g -o "$kit/lib/libps2$lib.a" "$root/build/libps2$lib.a"; done
-llvm-strip-18 -g -o "$kit/lib/libradv.a" "$P/radv-display/libvulkan_radeon.ps5.a"
+llvm-strip-18 -g -o "$kit/lib/libradv.a" "${AB_RADV:-$root/build/radv/libvulkan_radeon.ps5.a}"
 for lib in c++ c++abi unwind ps5platform; do cp "$P/sdk/target/lib/lib$lib.a" "$kit/lib/"; done
 for lib in pthread m dl rt c; do for e in a so; do [ ! -e "$P/sdk/target/lib/lib$lib.$e" ] || cp -L "$P/sdk/target/lib/lib$lib.$e" "$kit/lib/"; done; done  # named inside the C++ libraries
 cp "$R/vendor/ps5/sdk/libclang_rt.builtins-x86_64.a" "$kit/lib/libbuiltins.a"

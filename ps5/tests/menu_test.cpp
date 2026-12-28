@@ -21,7 +21,7 @@ int main(int, char **v) {
     Menu m(s);
     m.show(true, t);
     run(m, 600), save(v[1], "en0");
-    need(s.preset == 2, "quality at first"); press(m, bit(Left)); need(s.scale == 4 && s.preset == 1 && s.aniso == 8, "balanced preset");
+    need(s.preset == 1, "balanced at first"); press(m, bit(Up)); press(m, bit(Cross)); need(s.show == 0, "show at start"); press(m, bit(Cross)); need(s.show == 1, "and back"); press(m, bit(Down)); need(s.scale == 4 && s.preset == 1 && s.aniso == 8, "balanced preset");
     press(m, bit(Down)); press(m, bit(Right)); need(s.scale == 5 && s.preset == 4, "resolution");
     press(m, bit(Up)); press(m, bit(Right)); need(s.preset == 0 && s.scale == 3, "from the own mix to the first");
     press(m, bit(R1)); press(m, bit(Right)); need(s.aspect == 3, "16:9 to 21:9"); press(m, bit(Down)); press(m, bit(Cross)); need(s.fill == 1, "fill"); run(m, 500), save(v[1], "en4");
@@ -30,8 +30,7 @@ int main(int, char **v) {
     run(m, 300), save(v[1], "en1");
     press(m, bit(R1)); press(m, bit(Down)); press(m, bit(Cross)); need(s.invert_y == 1, "camera upside down"); run(m, 500), save(v[1], "en2");
     std::uint8_t x = 0x80, y = 0xFF; camera(s, x, y); need(x == 0x80 && y == 1, "camera values");
-    press(m, bit(R1)); press(m, bit(Cross)); need(s.show == 0, "show at start");
-    press(m, bit(Down)); press(m, bit(Cross)); m.input(bit(L1), t += 16); m.input(bit(L1) | bit(Touchpad), t += 16); m.input(0, t += 16);
+    press(m, bit(R1)); press(m, bit(Cross)); m.input(bit(L1), t += 16); m.input(bit(L1) | bit(Touchpad), t += 16); m.input(0, t += 16);
     need(s.combo == (bit(L1) | bit(Touchpad)), "combination"); run(m, 500), save(v[1], "en3");
     const std::string text = s.text(); Settings again;
     for (std::size_t at = 0; at < text.size();) { const auto e = text.find('\n', at); const std::string l = text.substr(at, e - at); at = e + 1; if (const auto q = l.find('='); q != std::string::npos && l[0] != '#') again.set(l.substr(0, q), l.substr(q + 1)); }

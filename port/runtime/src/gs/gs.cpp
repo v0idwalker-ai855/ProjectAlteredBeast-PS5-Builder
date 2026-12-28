@@ -2405,7 +2405,9 @@ bool copy_frame(const DisplayRegs &r, std::vector<std::uint32_t> &rgba, std::uin
 }
 
 std::atomic<std::uint32_t> g_presented{0};
-std::uint32_t g_posted_presents = 0;
+std::atomic<std::uint32_t> g_posted_presents{0};
+
+std::uint32_t presents_waiting() { return g_posted_presents.load(std::memory_order_relaxed) - g_presented.load(std::memory_order_relaxed); }
 
 std::atomic<std::uint32_t> g_idle_done{0};
 

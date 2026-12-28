@@ -497,6 +497,22 @@ void main()
 }
 #endif
 
+#ifdef PASS_COMPOSE // tex0 = the scene at time t, tex1 = the new picture's scene, tex4 = the new picture with the status display
+void main()
+{
+	const ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+	if (any(greaterThanEqual(p, ivec2(size)))) return;
+	vec3 c = texelFetch(tex0, p, 0).rgb;
+	if (arg.x != 0)
+	{
+		const vec3 full = texelFetch(tex4, p, 0).rgb, over = full - texelFetch(tex1, p, 0).rgb;
+		const float much = max(abs(over.r), max(abs(over.g), abs(over.b)));
+		if (much > 0.006) c = mix(clamp(c + over, 0.0, 1.0), full, smoothstep(0.03, 0.12, much));
+	}
+	imageStore(outColor, p, vec4(c, 1.0));
+}
+#endif
+
 #ifdef PASS_SYNTH // the picture at time t. tex0 = prev, tex1 = cur (whole pictures), tex2 = SELECT's, tex3 = DISPLAY's
 bool onDisplay(vec2 at) { return textureLod(tex3, at, 0.0).r > 0.01; }
 void main()
