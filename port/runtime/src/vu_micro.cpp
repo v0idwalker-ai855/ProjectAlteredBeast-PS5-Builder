@@ -1160,6 +1160,7 @@ struct Handover {
     std::uint8_t q_wait = 0, p_wait = 0;
     Waits waits = Waits::no;
     std::uint16_t first_store = 0;
+    std::uint16_t late = 0;  // waited_cycles
     bool answers(std::uint64_t k, const Entry &start) const { return key == k && pending == start.pending && q_wait == start.q_wait && p_wait == start.p_wait; }
 };
 
@@ -1802,6 +1803,43 @@ std::array<Handover, 512> g_handovers;
 // A compiled target assumes an empty pipeline (while propagating Q/P countdowns via FlagPipe::q_ready / p_ready).
 // Continue in the interpreter only if a pending latency from before the jump can change a stall that affects
 // an active PATH1 packet, a flag read, or an indirect exit/handoff before the pipelines converge.
+// How many cycles later than an empty pipeline the program at `pc` gets past what its caller left waiting (registers only: the waits for Q and P
+// go to a compiled program with the entry). Straight on from the entry; a conditional branch ends the walk.
+std::uint32_t waited_cycles(std::uint32_t pc, const Entry &start) {
+    const std::uint8_t *w = start.pending;
+    if (!w) return 0;
+    PipeState real{}, comp{};
+    for (unsigned i = 0; i < w[0]; ++i) real[w[1 + i * 2]] = w[2 + i * 2];
+    std::uint32_t late = 0;
+    for (unsigned steps = 0; steps < 24; ++steps) {
+        std::uint32_t lo, hi;
+        std::memcpy(&lo, g_vu1_code + pc, 4);
+        std::memcpy(&hi, g_vu1_code + pc + 4, 4);
+        const VfUse u = vf_use(lo, hi);
+        const unsigned sr = pipe_stall(real, u), sc = pipe_stall(comp, u);
+        late += sr - sc;
+        real = pipe_step(real, u, sr);
+        comp = pipe_step(comp, u, sc);
+        for (auto *state : {&real, &comp})
+            for (auto &x : *state)
+                if (x <= 1) x = 0;
+        if (std::memcmp(real.data(), comp.data(), kPipeQ) == 0 || (hi & 0x40000000u) || (!(hi & 0x80000000u) && is_branch(lo))) break;
+        pc = (pc + 8u) & 16383u;
+    }
+    return late;
+}
+
+// PS2_VU_WAITS=exact: a chain whose timing depends on what the caller left waiting goes through the interpreter to its end, as it always did.
+// By default it goes on in the compiled programs with the clock moved on by the cycles they do not know of (Altered Beast: this was 70 % of
+// the game's processor time). PS2_VU_WAITS=check runs both ways and says where they differ.
+int waits_mode() {
+    static const int mode = [] {
+        const std::string v = ps2::os::env("PS2_VU_WAITS");
+        return v == "exact" ? 0 : v == "check" ? 2 : 1;
+    }();
+    return mode;
+}
+
 bool packet_waits(std::uint32_t pc, Entry &start) {
     const std::uint8_t *const w = start.pending;
     const std::uint8_t q_wait = start.q_wait, p_wait = start.p_wait;
@@ -1817,7 +1855,7 @@ bool packet_waits(std::uint32_t pc, Entry &start) {
         Handover &known = g_handovers[mixed >> 55];
         if (!constant_tables || !known.answers(e.key, start)) {
             known = Handover{e.key, w, q_wait, p_wait, work_out_waits(pc, start, e.kick), 0};
-            if (known.waits != Waits::no) known.first_store = static_cast<std::uint16_t>(first_store(pc));
+            if (known.waits != Waits::no) known.first_store = static_cast<std::uint16_t>(first_store(pc)), known.late = static_cast<std::uint16_t>(waited_cycles(pc, start));
         }
         e.handover = known;
     }
@@ -1839,6 +1877,57 @@ void interpret(int unit, std::uint32_t pc) {
     if (unit != 1) run_reference(unit, pc);
     else if (g_capture) *g_capture = pc;
     else run_chain(pc);
+}
+
+// PS2_VU_WAITS=check: the rest of the chain in the compiled programs (for real), then in the interpreter from the same state, compared.
+void check_waits(std::uint32_t pc) {
+    static std::uint64_t checked = 0, wrong_regs = 0, wrong_mem = 0, wrong_kicks = 0, longest = 0;
+    static std::uint8_t before_mem[16384], run_mem[16384];
+    const Entry start = g_vu1_entry;
+    const OldNotes start_old = g_old;
+    const Vu0Regs before = g_vu1;
+    std::memcpy(before_mem, g_vu1_mem, sizeof before_mem);
+    std::vector<CheckPacket> run_packets, reference_packets;
+    g_check_packets = &run_packets;
+    std::uint64_t programs = 0;
+    for (std::uint32_t at = pc;; ++programs) {
+        if ((g_vu1_entry.pending || g_vu1_entry.q_wait || g_vu1_entry.p_wait) && packet_waits(at & 16383u, g_vu1_entry)) g_vu1_entry.cycle += g_entries[(at & 16383u) >> 3].handover.late;
+        const ProgramFn fn = lookup(at);
+        if (!fn) { run_fast(1, at); break; }
+        g_vu1_entry.pc = at & 16383u;
+        g_vu1_entry.pending = nullptr;
+        fn(g_vu1, g_vu1_mem);
+        if (g_chained < 0) break;
+        at = static_cast<std::uint32_t>(g_chained);
+        g_chained = -1;
+    }
+    longest = std::max(longest, programs);
+    const Entry after_entry = g_vu1_entry;
+    const Vu0Regs after = g_vu1;
+    std::memcpy(run_mem, g_vu1_mem, sizeof run_mem);
+    g_vu1_entry = start;
+    g_old = start_old;
+    g_vu1 = before;
+    std::memcpy(g_vu1_mem, before_mem, sizeof g_vu1_mem);
+    g_reference_dry = true;
+    g_check_packets = &reference_packets;
+    run_fast(1, pc);
+    g_check_packets = nullptr;
+    g_reference_dry = false;
+    Vu0Regs shown = after;
+    if (!g_flags_used[1]) shown.mac = g_vu1.mac, shown.status = g_vu1.status;
+    ++checked;
+    if (std::memcmp(&shown, &g_vu1, sizeof shown) != 0) ++wrong_regs;
+    if (std::memcmp(run_mem, g_vu1_mem, sizeof run_mem) != 0) ++wrong_mem;
+    if (run_packets != reference_packets) ++wrong_kicks;
+    static std::uint64_t bytes = 0;
+    for (const CheckPacket &k : reference_packets) bytes += k.bytes.size();
+    if (checked % 2000 == 0)
+        std::fprintf(stderr, "[vu-waits] %llu chains compared at %04X: registers differ %llu, memory %llu, pictures %llu (%llu bytes); up to %llu programs in a chain\n", static_cast<unsigned long long>(checked), pc & 16383u,
+                     static_cast<unsigned long long>(wrong_regs), static_cast<unsigned long long>(wrong_mem), static_cast<unsigned long long>(wrong_kicks), static_cast<unsigned long long>(bytes), static_cast<unsigned long long>(longest));
+    g_vu1_entry = after_entry;
+    g_vu1 = after;
+    std::memcpy(g_vu1_mem, run_mem, sizeof g_vu1_mem);
 }
 
 void run_chain(std::uint32_t pc) {
@@ -1888,6 +1977,14 @@ void run_chain(std::uint32_t pc) {
         g_chained = -1;
         if (g_vu1_entry.cycle >= 0x40000000u && !g_vu1_entry.packet.active()) [[unlikely]] g_vu1_entry.cycle = kStartCycle;
         if (((g_vu1_entry.pending != nullptr) | ((g_vu1_entry.q_wait | g_vu1_entry.p_wait) != 0)) && packet_waits(pc & 16383u, g_vu1_entry)) {
+            if (waits_mode() == 1) {
+                g_vu1_entry.cycle += g_entries[(pc & 16383u) >> 3].handover.late;
+                continue;
+            }
+            if (waits_mode() == 2) {
+                check_waits(pc);
+                break;
+            }
             g_trace_vu1_pc = pc;
             g_interpreted_calls.fetch_add(1, std::memory_order_relaxed);
             ++g_wait_fallbacks;

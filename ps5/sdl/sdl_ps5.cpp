@@ -59,7 +59,8 @@ struct Slot {
     int user = -1, handle = -1;
     bool connected = false;
     SDL_JoystickID instance = -1;
-    PadData state{};
+    PadData state{};  // as the events told it
+    PadData live{};   // as last read, by either thread (g_live_lock)
     SDL_GameController controller{};
 };
 Slot g_slots[kPads];
@@ -116,6 +117,8 @@ void look_for_pads() {
     }
 }
 
+std::mutex g_live_lock;
+
 void read_pads() {
     const Uint32 now = SDL_GetTicks();
     if (static_cast<Sint32>(now - g_next_look) >= 0) {
@@ -143,6 +146,7 @@ void read_pads() {
             scePadSetVibrationMode(s.handle, 2);  // the two ordinary motors
             s.state = PadData{};
             s.state.lx = s.state.ly = s.state.rx = s.state.ry = 128;
+            s.live = s.state;
             SDL_Event e{};
             e.type = SDL_CONTROLLERDEVICEADDED;
             e.cdevice.which = i;
@@ -161,6 +165,10 @@ void read_pads() {
         }
         const PadData before = s.state;
         s.state = d;
+        {
+            const std::lock_guard<std::mutex> lock(g_live_lock);
+            s.live = d;
+        }
         const auto moved = [&](Uint8 was, Uint8 is, int axis) {
             if (was == is) return;
             SDL_Event e{};
@@ -314,12 +322,29 @@ SDL_GameController *SDL_GameControllerFromInstanceID(SDL_JoystickID id) {
 }
 const char *SDL_GameControllerName(SDL_GameController *) { return "DualSense"; }
 SDL_GameControllerType SDL_GameControllerGetType(SDL_GameController *) { return SDL_CONTROLLER_TYPE_PS5; }
+namespace {
+PadData live(SDL_GameController *c) {
+    const std::lock_guard<std::mutex> lock(g_live_lock);
+    return g_slots[c->joystick.slot].live;
+}
+}  // namespace
+// The buttons and sticks as they are at this moment, for the thread that runs the game: no events, those stay with the window's thread.
+void ab_read_pads() {
+    for (Slot &s : g_slots) {
+        if (!s.connected || s.handle < 0) continue;
+        PadData d{};
+        if (scePadReadState(s.handle, &d) != 0 || !d.connected) continue;
+        if (d.buttons & 0x80000000u) d.buttons = 0, d.lx = d.ly = d.rx = d.ry = 128, d.l2 = d.r2 = 0;
+        const std::lock_guard<std::mutex> lock(g_live_lock);
+        s.live = d;
+    }
+}
 Uint8 SDL_GameControllerGetButton(SDL_GameController *c, SDL_GameControllerButton b) {
-    return c && b >= 0 && b < SDL_CONTROLLER_BUTTON_MAX && (g_slots[c->joystick.slot].state.buttons & kButtons[b]) ? 1 : 0;
+    return c && b >= 0 && b < SDL_CONTROLLER_BUTTON_MAX && (live(c).buttons & kButtons[b]) ? 1 : 0;
 }
 Sint16 SDL_GameControllerGetAxis(SDL_GameController *c, SDL_GameControllerAxis a) {
     if (!c) return 0;
-    const PadData &d = g_slots[c->joystick.slot].state;
+    const PadData d = live(c);
     const auto stick = [](Uint8 v) { return static_cast<Sint16>(v < 128 ? (v - 128) * 256 : (v - 128) * 32767 / 127); };
     switch (a) {
     case SDL_CONTROLLER_AXIS_LEFTX: return stick(d.lx);

@@ -53,7 +53,6 @@ Image disk (.iso)
 Jatuhkan .iso di sini atau klik untuk memilih
 Folder tujuan
 Telusuri
-Layar lebar 16:9
 Bahasa game
 Tampilkan layar pengaturan saat game dimulai
 BUAT FOLDER PS5
@@ -86,3 +85,19 @@ Kembali
 Sampul
 Musik (opsional)
 Musik
+Kualitas
+Performa
+Seimbang
+Kualitas
+Ultra
+Kustom
+Peningkatan ke 4K
+Tingkatkan video
+Gambar
+Rasio aspek
+Penuhi layar (ultrawide)
+Video layar lebar
+Untuk monitor yang merentangkan gambar ke seluruh lebarnya.
+Haluskan menu dan teks
+Pembuatan frame
+Keluaran 120 Hz

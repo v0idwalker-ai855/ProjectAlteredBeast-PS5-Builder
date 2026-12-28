@@ -21,7 +21,10 @@ int main(int, char **v) {
     Menu m(s);
     m.show(true, t);
     run(m, 600), save(v[1], "en0");
-    press(m, bit(Right)); need(s.scale == 5, "resolution");
+    need(s.preset == 2, "quality at first"); press(m, bit(Left)); need(s.scale == 4 && s.preset == 1 && s.aniso == 8, "balanced preset");
+    press(m, bit(Down)); press(m, bit(Right)); need(s.scale == 5 && s.preset == 4, "resolution");
+    press(m, bit(Up)); press(m, bit(Right)); need(s.preset == 0 && s.scale == 3, "from the own mix to the first");
+    press(m, bit(R1)); press(m, bit(Right)); need(s.aspect == 3, "16:9 to 21:9"); press(m, bit(Down)); press(m, bit(Cross)); need(s.fill == 1, "fill"); run(m, 500), save(v[1], "en4");
     press(m, bit(R1)); run(m, 500);
     press(m, bit(Cross)); press(m, bit(Circle)); need(s.map[Cross] == Circle && s.map[Circle] == Cross, "two buttons change places");
     run(m, 300), save(v[1], "en1");
@@ -33,7 +36,7 @@ int main(int, char **v) {
     const std::string text = s.text(); Settings again;
     for (std::size_t at = 0; at < text.size();) { const auto e = text.find('\n', at); const std::string l = text.substr(at, e - at); at = e + 1; if (const auto q = l.find('='); q != std::string::npos && l[0] != '#') again.set(l.substr(0, q), l.substr(q + 1)); }
     need(again.text() == text, "settings.ini is read back as it was written");
-    for (const char *code : {"es", "ar", "hi", "zh", "bn", "ja", "ru", "ur", "de"}) { s.language = language_index(code); m.show(false, t); run(m, 50); for (int i = 0; i < 3; ++i) press(m, bit(R1)); run(m, 600); save(v[1], code); }
+    for (const char *code : {"es", "ar", "hi", "zh", "bn", "ja", "ru", "ur", "de"}) { s.language = language_index(code); m.show(false, t); run(m, 50); for (int i = 0; i < 4; ++i) { run(m, 500); save(v[1], (std::string(code) + std::to_string(i)).c_str()); press(m, bit(R1)); } run(m, 600); save(v[1], code); }
     const auto a = std::chrono::steady_clock::now(); for (int i = 0; i < 50; ++i) press(m, i & 1 ? bit(Down) : bit(Up));
     std::printf("ok, %.1f ms per picture\n", std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - a).count() / 250);
     press(m, bit(Circle)); run(m, 400); need(m.wants_close(), "closes");

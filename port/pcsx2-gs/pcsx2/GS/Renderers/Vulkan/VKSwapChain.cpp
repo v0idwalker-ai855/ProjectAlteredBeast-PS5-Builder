@@ -71,7 +71,8 @@ static VkSurfaceKHR CreateOrbisDisplaySurface(VkInstance instance, VkPhysicalDev
 	// the largest mode, and of equally large ones the one nearest 60 Hz
 	VkDisplayKHR display = VK_NULL_HANDLE;
 	VkDisplayModePropertiesKHR best = {};
-	const auto off = [](const VkDisplayModePropertiesKHR& m) { return std::abs(static_cast<s64>(m.parameters.refreshRate) - 60000); };
+	static const s64 wanted = std::getenv("SIMPSONS_VIDEOOUT_120HZ") ? 120000 : 60000;
+	const auto off = [](const VkDisplayModePropertiesKHR& m) { return std::abs(static_cast<s64>(m.parameters.refreshRate) - wanted); };
 	const auto area = [](const VkDisplayModePropertiesKHR& m) { return static_cast<u64>(m.parameters.visibleRegion.width) * m.parameters.visibleRegion.height; };
 	for (const VkDisplayPropertiesKHR& d : displays)
 	{
@@ -406,6 +407,14 @@ bool VKSwapChain::CreateSwapChain()
 	u32 image_count = std::clamp<u32>(
 		(m_present_mode == VK_PRESENT_MODE_MAILBOX_KHR) ? 3 : 2, surface_capabilities.minImageCount,
 		(surface_capabilities.maxImageCount == 0) ? std::numeric_limits<u32>::max() : surface_capabilities.maxImageCount);
+#ifdef ORBIS_VULKAN
+	// The console's display has FIFO alone. With two images a frame that takes a little longer than one refresh waits for the next one and
+	// holds the game up with it; with more, the long frames borrow time from the short ones. Each picture that waits is also a picture
+	// between the button and the screen: at 120 Hz a fourth costs 8 ms, at 60 Hz three are enough.
+	image_count = std::getenv("SIMPSONS_VIDEOOUT_120HZ") ? 4 : 3;
+	if (surface_capabilities.maxImageCount) // 0: no upper limit
+		image_count = std::min<u32>(image_count, surface_capabilities.maxImageCount);
+#endif
 	DEV_LOG("Creating a swap chain with {} images in present mode {}", image_count, PresentModeToString(m_present_mode));
 
 	// Determine the dimensions of the swap chain. Values of -1 indicate the size we specify here

@@ -14,7 +14,15 @@ constexpr std::uint32_t bit(int b) { return 1u << b; }
 
 struct Settings {
     int scale = 4, vsync = 0;  // 0 on, 1 low latency, 2 off
-    int fxaa = 0, aniso = 16, sharpen = 0, brightness = 50, contrast = 50, saturation = 50;
+    int fxaa = 0, aniso = 8, sharpen = 40, brightness = 50, contrast = 50, saturation = 50;
+    int upscaler = 2;                    // to the screen's resolution: 0 none, 1 CAS, 2 FSR 1
+    int film_clean = 1, film_wide = 1;   // films: cleaned, as wide as the game
+    int framegen = 60, output120 = 1;    // pictures a second made between the game's 30: 0, 60, 120; the display's 120 Hz, from the next start on
+    int smooth = 1;                      // the letters and signs of the game's menus
+    int aspect = 1, fill = 0;            // 4:3, 16:9, 16:10, 21:9, 32:9; stretched over the whole signal (ultrawide screens)
+    int preset = 1;                      // performance, balanced, quality, ultra, 4 the player's own mix; follows from the others
+    void use_preset();
+    void find_preset();
     int volume = 100, vibration = 1;
     int cam_speed = 100, invert_y = 0, invert_x = 0, dead_zone = 8;  // the right stick: percent, percent
     int show = 1;                                                    // this screen when the game starts

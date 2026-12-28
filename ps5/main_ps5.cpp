@@ -52,10 +52,18 @@ extern "C" int main(int, char **) {
         // A title may not load code it makes itself: no translation while the game runs. What the build did not see is interpreted.
         set("PS2_EE_TIER1", "0");
         set("PS2_VU_CXX", "/nonexistent");
+        set("PS2_PRESENT_LOG", "1");  // one line in ten seconds: how fast the game runs and what it waits for
+        set("PS2_SLOW_HINT", "0");
         // the settings: what the PC builder wrote, then what the player changed on the settings screen (host/window.cpp reads both; in a mounted
         // image the two are different places)
         set("AB_SETTINGS_FIRST", "/app0/userdata/settings.ini");
         set("AB_SETTINGS_FILE", user + "/settings.ini");
+        // 120 Hz where the display takes it (the driver measures it and falls back to 60): a late picture then waits 8 ms, not 16.
+        bool fast = true;
+        for (const char *file : {"AB_SETTINGS_FIRST", "AB_SETTINGS_FILE"})
+            for (const std::string &line : lines_of(getenv(file)))
+                if (line.rfind("AB_OUTPUT_120=", 0) == 0) fast = line.substr(14) != "0";
+        if (fast) set("SIMPSONS_VIDEOOUT_120HZ", "1");
         // userdata/env.txt: NAME=value lines, for trying the port's PS2_ switches
         for (const std::string &line : lines_of(user + "/env.txt"))
             if (const auto eq = line.find('='); eq != std::string::npos) setenv(line.substr(0, eq).c_str(), line.c_str() + eq + 1, 1);

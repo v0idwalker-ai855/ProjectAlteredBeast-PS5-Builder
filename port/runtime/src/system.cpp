@@ -37,6 +37,8 @@
 #endif
 
 #include <algorithm>
+#include <bit>
+#include <cmath>
 #if !defined(_WIN32) && !defined(__EMSCRIPTEN__)
 #include <dlfcn.h>
 #include <pthread.h>
@@ -353,6 +355,30 @@ std::uint64_t read_patch_word(std::uint32_t address, std::uint8_t bytes) {
 std::atomic<int> g_wide_request{-1};             // -1 nothing asked, 0 off, 1 on
 std::vector<std::uint64_t> g_wide_original;      // per line of wide_patches: the word at boot, before any patch
 
+// The camera's proportion (the PS5 title's settings). The builder changes two instructions of the game's camera function so that it takes the
+// proportion from a free word (kAspectWord) instead of its caller's constant 4:3; the word and the half width the game leaves things out
+// by (0.375 * 4/3 = 0.5 of the depth) are written here, so that nothing vanishes at the edges of a wider view.
+constexpr std::uint32_t kAspectWord = 0x5EB97C, kAspectCode = 0x382590, kAspectLoad = 0xC796C48C, kCullWidth = 0x59BAF0, kCameraScale = 0x1C84CD0;
+std::atomic<float> g_ab_wanted{0.f}, g_ab_seen{0.f};
+
+// (AB_ASPECT_FORCE: for tests with a save state whose memory still holds the unchanged code)
+bool aspect_ready() {
+    static const bool force = std::getenv("AB_ASPECT_FORCE") != nullptr;
+    return force || ld32(kAspectCode) == kAspectLoad;
+}
+
+void apply_aspect() {
+    const float wanted = g_ab_wanted.load(std::memory_order_relaxed);
+    if (wanted <= 0 || !aspect_ready()) return;
+    st32(kAspectWord, std::bit_cast<std::uint32_t>(wanted));
+    const float x = std::bit_cast<float>(ld32(kCameraScale)), y = std::bit_cast<float>(ld32(kCameraScale + 4));
+    const float seen = x > 0 && y > 0 ? y / x : wanted;
+    if (seen > 1.2f && seen < 4.f) {
+        g_ab_seen.store(seen, std::memory_order_relaxed);
+        st32(kCullWidth, std::bit_cast<std::uint32_t>(.375f * seen * 1.01f));
+    }
+}
+
 void apply_patches(bool boot) {
     const int wide = snapshot::speculating() ? -1 : g_wide_request.exchange(-1);
     if (wide >= 0 && (wide != 0) != g_options.widescreen) {
@@ -360,6 +386,7 @@ void apply_patches(bool boot) {
         std::fprintf(stderr, "[wide] frame %llu: widescreen %s\n", static_cast<unsigned long long>(g_frames), wide ? "on" : "off");
     }
     if (g_other_program) return;   // the patches are for the boot program's memory
+    apply_aspect();
     if (boot && g_wide_original.size() != g_options.wide_patches.size()) {
         g_wide_original.clear();
         for (const Patch &p : g_options.wide_patches) g_wide_original.push_back(read_patch_word(p.address, p.bytes));
@@ -563,18 +590,20 @@ void vblank() {
     }
     report_load();
     time_frames();
-    if (!g_options.netplay_frame) {
+    const auto take_pads = [] {
         if (g_options.before_latch) g_options.before_latch();
         apply_presses();
         latch_pads();
         quick::frame_check();
-    }
+    };
+    if (!g_options.netplay_frame && !g_options.late_latch) take_pads();
     apply_patches(false);
     track_words();
     ee::live::frame_tick();   // code windows that settled are translated in the background, finished libraries come in here (docs/gvz.md)
     path1_vblank_fence();
     if (g_options.run_ahead && !g_halted && !g_options.netplay_frame) predict();
     if (g_options.on_vblank && !g_rollback_replay) g_options.on_vblank();
+    if (!g_options.netplay_frame && g_options.late_latch) take_pads();
     path1_vblank_hand_on();
     if (!g_options.netplay_frame) iop::sio2::flush_cards();
     if (g_options.trace_iop_modules && g_frames % 25 == 0) std::fprintf(stderr, "[frame] %llu prims %llu\n", static_cast<unsigned long long>(g_frames), static_cast<unsigned long long>(gs::primitives_drawn()));
@@ -1797,6 +1826,17 @@ bool load_widescreen_patches(const std::string &path) {
     std::fclose(f);
     return true;
 }
+
+void ab_set_aspect(float wanted) { g_ab_wanted.store(wanted); }
+// The camera is set up by another proportion than the chosen one (it is only set up when a scene begins): the half of its angle, as the game
+// counts angles (65536 the full circle), for kernel.cpp to have the game set it up again. 0: nothing to do.
+std::uint32_t ab_view_due() {
+    const float wanted = g_ab_wanted.load(std::memory_order_relaxed), seen = g_ab_seen.load(std::memory_order_relaxed);
+    if (wanted <= 0 || seen <= 0 || std::fabs(seen - wanted) < .01f || g_other_program || !aspect_ready()) return 0;
+    const float y = std::bit_cast<float>(ld32(kCameraScale + 4));
+    return y > .2f && y < 50 ? static_cast<std::uint32_t>(std::lround(std::atan(1 / y) * 65536 / 6.2831853f)) : 0;
+}
+float ab_seen_aspect() { return g_ab_seen.load(std::memory_order_relaxed); }
 
 void set_widescreen(bool on) {
     if (g_options.widescreen_built) return;   // the 16:9 patch is part of the game: only the picture would change

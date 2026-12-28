@@ -53,7 +53,6 @@ Disk görüntüsü (.iso)
 .iso dosyanızı buraya bırakın veya seçmek için tıklayın
 Hedef klasör
 Gözat
-Geniş ekran 16:9
 Oyun dili
 Oyun başlarken ayar ekranını göster
 PS5 KLASÖRÜNÜ OLUŞTUR
@@ -86,3 +85,19 @@ Geri
 Kapak
 Müzik (isteğe bağlı)
 Müzik
+Kalite
+Performans
+Dengeli
+Kalite
+Ultra
+Özel
+4K’ya ölçekleme
+Videoları iyileştir
+Görüntü
+En boy oranı
+Ekranı doldur (ultrawide)
+Geniş ekran videolar
+Görüntüyü tüm genişliğine yayan monitörler için.
+Menüleri ve yazıları yumuşat
+Kare üretimi
+120 Hz çıkış

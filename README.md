@@ -7,8 +7,8 @@ Choose your settings on the PC, then create a complete **PPSA91988** folder read
 
 ![Files page](docs/screenshots/files.png)
 
-> **Status: early.** The builder and the title compile and pass our tests on a PC. Console testing has just started and
-> gameplay on a PS5 is not confirmed yet, so expect problems and please report them with your log.
+> **Status: early.** Version 0.1.0 starts and plays on a PS5, but slowly. Version 0.2.0 removes the cause we measured and adds the picture
+> options below. It passes our tests on a PC with the real game; its speed on the console is not confirmed yet. Please report with your log.
 
 ## What is this?
 
@@ -17,7 +17,7 @@ consoles. This project lets you play **your own copy** on a PS5 with homebrew.
 
 - **It is a Windows program, not the game.** You give it your disc image and it makes a PS5 title out of it, on your PC.
 - **It is not an ordinary emulator.** The game's PS2 code is translated to C++ and compiled for the PS5's processor. PCSX2's renderer draws the
-  picture through Vulkan, in up to 8 times the original resolution.
+  picture through Vulkan, in up to 8 times the original resolution, with FSR 1 upscaling, ultrawide views and frame generation.
 - **It is not a download of the game.** Without your own disc there is nothing to play.
 
 ## No game files, no affiliation
@@ -55,7 +55,7 @@ A picture or music you choose is converted on your PC and only goes into your fo
 | --- | --- |
 | Files | Drop your `.iso` into the window and choose the output folder |
 | Cover | Optional: a picture and music of your own, for the PS5's home screen |
-| Graphics, Controls, Camera, General | The settings the game starts with. You can change them later on the console |
+| Graphics, Picture, Controls, Camera, General | The settings the game starts with. You can change them later on the console |
 | Build | Press **Create PS5 folder**. Your disc's program is translated and compiled on your PC, which takes several minutes |
 
 A `cover.jpg` or `.png` and a `music.mp3` or `.wav` beside the program or the `.iso` are taken by themselves. On the PS5 a song longer than 85
@@ -80,6 +80,8 @@ Build the folder again and replace only `eboot.bin`, `sce_sys` and `gamedata`, w
 
 ![Graphics page](docs/screenshots/settings.png)
 
+![Picture page](docs/screenshots/picture.png)
+
 ## Settings on the console
 
 The settings screen opens before the game starts. You can also open it while playing by holding **L3 + R3**.
@@ -88,12 +90,25 @@ The settings screen opens before the game starts. You can also open it while pla
 
 | Tab | What you can change |
 | --- | --- |
-| Graphics | Internal resolution (1x to 8x), VSync, anisotropic filter, FXAA, sharpening, brightness, contrast, saturation |
+| Graphics and picture | Quality preset, internal resolution (1x to 8x), upscaler, aspect ratio, frame generation, 120 Hz output, VSync, anisotropic filter, FXAA, sharpening, smoother menus, cleaner videos, brightness, contrast, saturation |
 | Controls | Every button of the PS2 controller |
 | Camera | Sensitivity, invert up/down, invert left/right, stick dead zone, vibration |
 | General | Show this screen when the game starts, the buttons that open it, language, volume, defaults |
 
-16:9 widescreen and the game's own language are chosen in the builder.
+The game's own language is chosen in the builder.
+
+### Picture and speed
+
+| Setting | What it does |
+| --- | --- |
+| Quality | **Balanced** (4x, the default), Performance (3x), Quality (6x, close to 4K) or Ultra (8x). If the game slows down, go one step lower |
+| Upscaler | FSR 1 brings the picture to the PS5's 3840x2160 output. CAS or none are the other choices |
+| Aspect ratio | 4:3, 16:9, 16:10, 21:9 or 32:9. Wider ratios **show more of the scene**, they do not stretch it. The status bars and menus do get wider with the picture |
+| Fill the screen | For ultrawide monitors that stretch the PS5's 16:9 signal: the wide view then has the right shape on them |
+| Frame generation | The game draws 30 pictures a second, as on the PS2. This makes pictures in between on the GPU, for 60 or 120 a second. It adds a little delay (about 17 to 25 ms); turn it off for the quickest response |
+| 120 Hz output | Used when the display accepts it, otherwise 60 Hz. Takes effect at the next start |
+
+An older `userdata/settings.ini` keeps its own values, so choose the preset again after an update.
 
 The builder and the console's screen are in 15 languages and start in your system's language, or in English when it is not one of them:
 English, 简体中文, हिन्दी, Español, Français, العربية, বাংলা, Português, Русский, اردو, Bahasa Indonesia, Deutsch, 日本語, 한국어, Türkçe.
@@ -121,6 +136,7 @@ The builder's own log is `%LOCALAPPDATA%\ProjectAlteredBeast-PS5-Builder\last-bu
 | The build stops | Check the free space and that the whole ZIP was extracted. Look at `last-build.log` |
 | The builder closes with a box | Report it with a picture of the box |
 | The game closes on the PS5 | A notification shows the last lines of the log. Report it with `logs/game.log` and `logs/startup.log` |
+| The game is slow or jerky | Choose a lower quality preset, or turn frame generation off. Then report it with `logs/game.log`: its `[waits]` lines show what it waits for |
 | The old cover or music is still there | Mount the title again with ShadowMountPlus |
 
 Open an **issue** to report a problem and say which console firmware you use. Never attach the disc image, `eboot.bin` or any other game file.

@@ -53,7 +53,6 @@ Disc image (.iso)
 Drop your .iso here or click to choose it
 Output folder
 Browse
-16:9 widescreen
 Game language
 Show the settings screen when the game starts
 CREATE PS5 FOLDER
@@ -86,3 +85,19 @@ Back
 Cover
 Music (optional)
 Music
+Quality
+Performance
+Balanced
+Quality
+Ultra
+Custom
+Upscaling to 4K
+Enhance videos
+Picture
+Aspect ratio
+Fill the screen (ultrawide)
+Widescreen videos
+For monitors that stretch the picture to their full width.
+Smooth menus and text
+Frame generation
+120 Hz output

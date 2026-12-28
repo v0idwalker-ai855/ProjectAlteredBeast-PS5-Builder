@@ -25,6 +25,8 @@
 #include <map>
 #include <vector>
 
+namespace ps2 { std::uint32_t ab_view_due(); }  // system.cpp
+
 namespace ps2::kernel {
 
 // PS2_TRACE_INTC=1: the EE interrupt side in the log. Off by default; every place that traces tests this one flag.
@@ -501,8 +503,24 @@ std::uint32_t run_guest(Cpu &c, Routine kind, std::uint32_t number, std::uint32_
 
 void run_traced(Cpu &c, bool dmac, unsigned cause, const std::vector<Handler> &handlers);
 
+// The player chose another proportion of the picture: the game's own function sets its camera up again (angle, proportion), between two
+// refreshes, as an interrupt handler would, with everything it may change put back but the camera (system.cpp, apply_aspect).
+void renew_view(Cpu &c) {
+    static std::uint64_t last = 0;
+    if (frame_count() - last < 30) return;
+    const std::uint32_t half = ab_view_due();
+    if (!half) return;
+    last = frame_count();
+    const Vu0Regs vu0 = c.vu0;
+    const std::uint32_t f12 = c.f[12];
+    c.f[12] = 0x3FAAAAABu;  // not used: the function takes the proportion from its word
+    run_guest(c, Routine::kIntc, 2, 0x381D60u, half * 2, 0, 0, 0x5EF4F0u);
+    c.vu0 = vu0, c.f[12] = f12;
+}
+
 void run_intc(Cpu &c, unsigned cause) {
     hw::intc_ack(cause);
+    if (cause == 2) renew_view(c);
     const std::vector<Handler> handlers = g_intc_handlers;
     if (g_trace_irq) [[unlikely]] {
         run_traced(c, false, cause, handlers);

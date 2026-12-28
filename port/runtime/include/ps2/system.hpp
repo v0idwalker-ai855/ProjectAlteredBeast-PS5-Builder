@@ -97,6 +97,7 @@ struct Options {
     // supplies this callback so the quick-menu lobby can use the same command-line startup path.
     std::function<bool(bool host, const std::string &address, std::uint16_t port, std::string &error)> netplay_relaunch;
     std::function<void()> on_rollback;      // drop host audio queued from the now-invalid speculative timeline
+    bool late_latch = false;             // take the pads over after on_vblank's wait for the clock, not before it: up to a frame less from button to game
     std::function<void()> before_latch;  // sample the window immediately before the committed input latch
     // Called about every 20 ms by the game's own thread while it waits for something long (a live translation, ee_live.cpp). Set by a window run
     // that has the game on the window thread (--frames-dir, PS2_ONE_THREAD): that thread must go on taking window messages, or Windows marks the

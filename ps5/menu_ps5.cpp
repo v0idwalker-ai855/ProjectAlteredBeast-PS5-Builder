@@ -13,12 +13,13 @@
 
 namespace ab {
 namespace {
-struct Glyph { std::uint8_t font; std::uint16_t id; std::int16_t x, y; };
+struct Glyph { std::uint8_t font; std::uint16_t id; std::int32_t x; std::int16_t y; };
 struct Shaped { int first, count, width; };
 struct Ascii { std::uint16_t id; std::int16_t width; };
 #include "text_data.inc"
 
 struct Color { float r, g, b; };
+constexpr int kTabs = 5;
 constexpr Color kPanel{.075f, .05f, .085f}, kPanelLow{.13f, .045f, .07f}, kCard{.16f, .11f, .165f}, kText{.95f, .91f, .88f}, kSoft{.66f, .59f, .63f},
     kGold{1.f, .73f, .40f}, kDark{.10f, .05f, .07f}, kLine{.27f, .19f, .27f};
 Color mix(Color a, Color b, float t) { return {a.r + (b.r - a.r) * t, a.g + (b.g - a.g) * t, a.b + (b.b - a.b) * t}; }
@@ -150,11 +151,29 @@ const char *const kMapNames[kButtons] = {"cross", "circle", "square", "triangle"
 struct Number { const char *name; int Settings::*value; int low, high; };
 const Number kNumbers[] = {
     {"PS2_SCALE", &Settings::scale, 1, 8}, {"AB_VSYNC", &Settings::vsync, 0, 2}, {"AB_FXAA", &Settings::fxaa, 0, 1}, {"AB_ANISOTROPY", &Settings::aniso, 0, 16},
-    {"AB_SHARPEN", &Settings::sharpen, 0, 100}, {"AB_BRIGHTNESS", &Settings::brightness, 1, 100}, {"AB_CONTRAST", &Settings::contrast, 1, 100},
+    {"AB_UPSCALER", &Settings::upscaler, 0, 2}, {"AB_VIDEO_CLEAN", &Settings::film_clean, 0, 1}, {"AB_VIDEO_WIDE", &Settings::film_wide, 0, 1},
+    {"AB_FRAMEGEN", &Settings::framegen, 0, 120}, {"AB_OUTPUT_120", &Settings::output120, 0, 1}, {"AB_SMOOTH_2D", &Settings::smooth, 0, 1}, {"AB_ASPECT", &Settings::aspect, 0, 4}, {"AB_ASPECT_FILL", &Settings::fill, 0, 1}, {"AB_SHARPEN", &Settings::sharpen, 0, 100}, {"AB_BRIGHTNESS", &Settings::brightness, 1, 100}, {"AB_CONTRAST", &Settings::contrast, 1, 100},
     {"AB_SATURATION", &Settings::saturation, 1, 100}, {"AB_VOLUME", &Settings::volume, 0, 100}, {"AB_VIBRATION", &Settings::vibration, 0, 1},
     {"AB_CAMERA_SPEED", &Settings::cam_speed, 25, 200}, {"AB_CAMERA_INVERT_UP_DOWN", &Settings::invert_y, 0, 1}, {"AB_CAMERA_INVERT_LEFT_RIGHT", &Settings::invert_x, 0, 1},
     {"AB_CAMERA_DEAD_ZONE", &Settings::dead_zone, 0, 40}, {"AB_SHOW_SETTINGS_AT_START", &Settings::show, 0, 1}};
+
+struct Preset { int scale, upscaler, sharpen, aniso, fxaa, film_clean; };  // builder/ui.part has the same
+constexpr Preset kPresets[] = {{3, 2, 50, 4, 0, 1}, {4, 2, 40, 8, 0, 1}, {6, 2, 30, 16, 0, 1}, {8, 2, 30, 16, 1, 1}};
 }  // namespace
+
+void Settings::use_preset() {
+    if (preset < 0 || preset > 3) return;
+    const Preset &p = kPresets[preset];
+    scale = p.scale, upscaler = p.upscaler, sharpen = p.sharpen, aniso = p.aniso, fxaa = p.fxaa, film_clean = p.film_clean;
+}
+
+void Settings::find_preset() {
+    preset = 4;
+    for (int i = 0; i < 4; ++i) {
+        const Preset &p = kPresets[i];
+        if (scale == p.scale && upscaler == p.upscaler && sharpen == p.sharpen && aniso == p.aniso && fxaa == p.fxaa && film_clean == p.film_clean) preset = i;
+    }
+}
 
 int language_index(const std::string &code) {
     for (int i = 0; i < kLangCount; ++i) if (code == kLangCodes[i]) return i;
@@ -169,6 +188,8 @@ int console_language(int number) {
 
 void Settings::set(const std::string &name, const std::string &value) {
     for (const Number &n : kNumbers) if (name == n.name) this->*n.value = to_int(value, n.low, n.high, this->*n.value);
+    framegen = framegen >= 120 ? 120 : framegen >= 60 ? 60 : 0;
+    find_preset();
     if (name == "AB_MENU_LANGUAGE" && value != "auto") language = language_index(value), language_auto = false;
     if (name == "AB_MENU_BUTTONS") {
         std::uint32_t found = 0;
@@ -213,15 +234,18 @@ struct Menu::Row { Kind kind; int label; int Settings::*value = nullptr; int low
 std::vector<Menu::Row> Menu::rows() const {
     using S = Settings;
     switch (tab_) {
-    case 0: return {{Kind::choice, T_resolution, &S::scale, 1, 8}, {Kind::choice, T_vsync, &S::vsync, 0, 2}, {Kind::choice, T_aniso, &S::aniso, 0, 16}, {Kind::toggle, T_fxaa, &S::fxaa, 0, 1},
-                    {Kind::number, T_sharpen, &S::sharpen, 0, 100, 5}, {Kind::number, T_brightness, &S::brightness, 5, 100, 5}, {Kind::number, T_contrast, &S::contrast, 5, 100, 5},
-                    {Kind::number, T_saturation, &S::saturation, 5, 100, 5}};
-    case 1: {
+    case 0: return {{Kind::choice, T_preset, &S::preset, 0, 3}, {Kind::choice, T_resolution, &S::scale, 1, 8}, {Kind::choice, T_upscaler, &S::upscaler, 0, 2},
+                    {Kind::number, T_sharpen, &S::sharpen, 0, 100, 5}, {Kind::choice, T_aniso, &S::aniso, 0, 16}, {Kind::toggle, T_fxaa, &S::fxaa, 0, 1},
+                    {Kind::toggle, T_film_clean, &S::film_clean, 0, 1}, {Kind::choice, T_framegen, &S::framegen, 0, 120},
+                    {Kind::toggle, T_output120, &S::output120, 0, 1}, {Kind::choice, T_vsync, &S::vsync, 0, 2}};
+    case 1: return {{Kind::choice, T_aspect, &S::aspect, 0, 4}, {Kind::toggle, T_aspect_fill, &S::fill, 0, 1}, {Kind::toggle, T_film_wide, &S::film_wide, 0, 1}, {Kind::toggle, T_smooth_2d, &S::smooth, 0, 1},
+                    {Kind::number, T_brightness, &S::brightness, 5, 100, 5}, {Kind::number, T_contrast, &S::contrast, 5, 100, 5}, {Kind::number, T_saturation, &S::saturation, 5, 100, 5}};
+    case 2: {
         std::vector<Row> r;
         for (const int b : {Cross, Circle, Square, Triangle, L1, R1, L2, R2, L3, R3, Options, Touchpad, Up, Down, Left, Right}) r.push_back({Kind::bind, -1, nullptr, 0, 0, 1, b});
         return r;
     }
-    case 2: return {{Kind::number, T_cam_speed, &S::cam_speed, 25, 200, 5}, {Kind::toggle, T_invert_v, &S::invert_y, 0, 1}, {Kind::toggle, T_invert_h, &S::invert_x, 0, 1},
+    case 3: return {{Kind::number, T_cam_speed, &S::cam_speed, 25, 200, 5}, {Kind::toggle, T_invert_v, &S::invert_y, 0, 1}, {Kind::toggle, T_invert_h, &S::invert_x, 0, 1},
                     {Kind::number, T_dead_zone, &S::dead_zone, 0, 40, 2}, {Kind::toggle, T_vibration, &S::vibration, 0, 1}};
     default: return {{Kind::toggle, T_show_at_start, &S::show, 0, 1}, {Kind::combo, T_menu_combo}, {Kind::language, T_language, &S::language, 0, kLangCount - 1},
                      {Kind::number, T_volume, &S::volume, 0, 100, 5}, {Kind::reset, T_defaults}};
@@ -236,7 +260,7 @@ void Menu::show(bool at_start, std::uint32_t now) {
 }
 
 void Menu::go_tab(int step, std::uint32_t) {
-    tab_ = (tab_ + step + 4) % 4, row_ = 0, slide_ = static_cast<float>(step), mark_ = 0, scroll_ = 0;
+    tab_ = (tab_ + step + kTabs) % kTabs, row_ = 0, slide_ = static_cast<float>(step), mark_ = 0, scroll_ = 0;
     knobs_.clear();
 }
 
@@ -245,14 +269,26 @@ void Menu::change(int row, int step) {
     if (!r.value) return;
     int &v = s_.*r.value;
     if (r.kind == Kind::language) s_.language_auto = false;
+    if (r.value == &Settings::preset) {
+        v = v > 3 ? (step > 0 ? 0 : 3) : (v + step + 4) % 4;
+        s_.use_preset();
+        return;
+    }
     if (r.kind == Kind::toggle) v = !v;
+    else if (r.value == &Settings::framegen) v = (v + step * 60 + 180) % 180;
     else if (r.value == &Settings::aniso) {
         static const int steps[] = {0, 2, 4, 8, 16};
         int i = 0;
         while (i < 4 && steps[i] < v) ++i;
         v = steps[(i + step + 5) % 5];
     } else if (r.kind == Kind::number) v = std::clamp(v + step * r.step, r.low, r.high);
-    else v = (v - r.low + step + (r.high - r.low + 1)) % (r.high - r.low + 1) + r.low;
+    else if (r.value == &Settings::aspect) {  // from narrow to wide: 4:3, 16:10, 16:9, 21:9, 32:9
+        static const int order[] = {0, 2, 1, 3, 4};
+        int i = 0;
+        while (order[i] != v) ++i;
+        v = order[(i + step + 5) % 5];
+    } else v = (v - r.low + step + (r.high - r.low + 1)) % (r.high - r.low + 1) + r.low;
+    s_.find_preset();
 }
 
 bool Menu::input(std::uint32_t held, std::uint32_t now) {
@@ -293,7 +329,7 @@ bool Menu::input(std::uint32_t held, std::uint32_t now) {
     dirty_ = true;
     if (act & (bit(L1) | bit(R1))) { go_tab(act & bit(R1) ? 1 : -1, now); return false; }
     if (act & (bit(Circle) | bit(Options))) { closing_ = true; return false; }
-    const bool two = tab_ == 1;  // the controls have two columns
+    const bool two = tab_ == 2;  // the controls have two columns
     const int columns = two ? 2 : 1;
     if (act & bit(Down)) row_ = row_ == last ? 0 : std::min(row_ + columns, last);
     if (act & bit(Up)) row_ = row_ == last ? last - columns : row_ < columns ? last : row_ - columns;
@@ -345,7 +381,7 @@ bool Menu::draw(int ww, int wh, std::uint32_t now, Picture &out) {
     else if (fade_ < 1) fade_ = std::min(1.f, fade_ + dt * 5), moving = true;
     const std::vector<Row> list = rows();
     const int last = static_cast<int>(list.size()), L = s_.language;
-    const bool rtl = kLangRtl[L], two = tab_ == 1;
+    const bool rtl = kLangRtl[L], two = tab_ == 2;
     ease(mark_, static_cast<float>(row_), 18), ease(slide_, 0, 14), ease(tab_mark_, static_cast<float>(tab_), 16);
     knobs_.resize(list.size(), -1);
     for (std::size_t i = 0; i < list.size(); ++i) {
@@ -375,11 +411,11 @@ bool Menu::draw(int ww, int wh, std::uint32_t now, Picture &out) {
     words(c, Words().add("ALTERED BEAST"), fs(74), side(m), px(118), rtl ? 2 : 0, kGold);
     c.box(side(m) - (rtl ? px(180) : 0), px(146), px(180), px(7), px(3), kGold, .8f);
     // the tabs
-    static const int tabs[] = {T_graphics, T_controls, T_camera, T_general};
-    const float tw = in / 4, ty = px(190), th = px(84);
+    static const int tabs[] = {T_graphics, T_picture, T_controls, T_camera, T_general};
+    const float tw = in / kTabs, ty = px(190), th = px(84);
     c.box(m, ty, in, th, th / 2, kCard);
     c.box(rtl ? w - m - tw * (tab_mark_ + 1) : m + tw * tab_mark_, ty, tw, th, th / 2, kGold);
-    for (int i = 0; i < 4; ++i) {
+    for (int i = 0; i < kTabs; ++i) {
         const float on = std::clamp(1 - std::fabs(tab_mark_ - i), 0.f, 1.f);
         words(c, Words().add(L, tabs[i]), fs(42), side(m + tw * (i + .5f)), ty + px(57), 1, mix(kSoft, kDark, on), 1, tw - px(40));
     }
@@ -387,7 +423,7 @@ bool Menu::draw(int ww, int wh, std::uint32_t now, Picture &out) {
     words(c, Words().add("R1"), fs(34), w - m + px(16), ty + px(54), 0, kSoft);
 
     // the rows
-    const float top = px(312), rh = two ? px(104) : px(112), shift = slide_ * px(120) * (rtl ? -1 : 1), show = 1 - std::fabs(slide_);
+    const float top = px(312), rh = two ? px(104) : std::min(px(112), px(970) / std::max(1, last)), shift = slide_ * px(120) * (rtl ? -1 : 1), show = 1 - std::fabs(slide_);
     const auto place = [&](float at, float &x, float &y, float &bw) {
         if (two) {
             const int i = static_cast<int>(at + .5f);
@@ -441,7 +477,15 @@ bool Menu::draw(int ww, int wh, std::uint32_t now, Picture &out) {
             else if (r.kind == Kind::combo) v = combo_words(L, s_.combo);
             else if (r.kind == Kind::language) v.add(L, T_name);
             else if (r.label == T_resolution) v.add(std::to_string(s_.scale) + "x" + (s_.scale == 3 ? "  ~1080p" : s_.scale == 6 ? "  ~4K" : ""));
-            else if (r.label == T_vsync) v.add(L, s_.vsync == 0 ? T_vsync_on : s_.vsync == 1 ? T_vsync_low : T_vsync_off);
+            else if (r.label == T_preset) {
+                static const int names[] = {T_p_performance, T_p_balanced, T_p_quality, T_p_ultra, T_p_custom};
+                v.add(L, names[s_.preset]);
+            } else if (r.label == T_upscaler) { if (s_.upscaler) v.add(s_.upscaler == 1 ? "CAS" : "FSR 1"); else v.add(L, T_off); }
+            else if (r.label == T_framegen) { if (s_.framegen) v.add(std::to_string(s_.framegen) + " fps"); else v.add(L, T_off); }
+            else if (r.label == T_aspect) {
+                static const char *const names[] = {"4:3", "16:9", "16:10", "21:9", "32:9"};
+                v.add(names[s_.aspect]);
+            } else if (r.label == T_vsync) v.add(L, s_.vsync == 0 ? T_vsync_on : s_.vsync == 1 ? T_vsync_low : T_vsync_off);
             else if (r.label == T_aniso) { if (s_.aniso) v.add(std::to_string(s_.aniso) + "x"); else v.add(L, T_off); }
             const bool arrows = r.kind == Kind::choice || r.kind == Kind::language;
             const float aw = arrows ? px(54) : 0;
@@ -461,7 +505,8 @@ bool Menu::draw(int ww, int wh, std::uint32_t now, Picture &out) {
     if (big) c.box(bx - px(8) - px(8) * beat, by - px(8) - px(8) * beat, bw + px(16) + px(16) * beat, bh + px(16) + px(16) * beat, px(66), kGold, .28f);
     c.box(bx, by, bw, bh, bh / 2, big ? kGold : kCard);
     words(c, Words().add(L, at_start_ ? T_start : T_back_to_game), fs(50), w / 2.f, by + px(74), 1, big ? kDark : kText, 1, bw - px(80));
-    if (tab_ == 3) {
+    if (tab_ == 1 && s_.fill) words(c, Words().add(L, T_fill_note), fs(38), w / 2.f, by - px(52), 1, kGold, 1, in, rtl);
+    if (tab_ == 4) {
         Words info = combo_words(L, s_.combo);
         info.pieces.insert(info.pieces.begin(), {nullptr, "  "});
         info.pieces.insert(info.pieces.begin(), {&kTexts[L][T_combo_info], {}});

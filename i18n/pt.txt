@@ -53,7 +53,6 @@ Imagem do disco (.iso)
 Solte seu .iso aqui ou clique para escolher
 Pasta de destino
 Procurar
-Tela larga 16:9
 Idioma do jogo
 Mostrar a tela de ajustes ao iniciar o jogo
 CRIAR PASTA PARA PS5
@@ -86,3 +85,19 @@ Voltar
 Capa
 Música (opcional)
 Música
+Qualidade
+Desempenho
+Equilibrado
+Qualidade
+Ultra
+Personalizado
+Upscaling para 4K
+Melhorar os vídeos
+Imagem
+Proporção da tela
+Preencher a tela (ultrawide)
+Vídeos em widescreen
+Para monitores que esticam a imagem em toda a largura.
+Suavizar menus e textos
+Geração de quadros
+Saída em 120 Hz

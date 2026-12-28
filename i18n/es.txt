@@ -53,7 +53,6 @@ Imagen del disco (.iso)
 Suelta aquí tu .iso o haz clic para elegirlo
 Carpeta de destino
 Elegir
-Pantalla ancha 16:9
 Idioma del juego
 Mostrar la pantalla de ajustes al iniciar el juego
 CREAR CARPETA PARA PS5
@@ -86,3 +85,19 @@ Atrás
 Portada
 Música (opcional)
 Música
+Calidad
+Rendimiento
+Equilibrado
+Calidad
+Ultra
+Personalizado
+Reescalado a 4K
+Mejorar los vídeos
+Imagen
+Relación de aspecto
+Llenar la pantalla (ultrawide)
+Vídeos panorámicos
+Para monitores que estiran la imagen a todo su ancho.
+Suavizar menús y textos
+Generación de fotogramas
+Salida a 120 Hz

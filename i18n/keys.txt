@@ -53,7 +53,6 @@ b_iso
 b_drop
 b_output
 b_browse
-b_wide
 b_game_language
 b_start_menu
 b_create
@@ -86,3 +85,19 @@ b_back
 b_cover_short
 b_music
 b_music_short
+preset
+p_performance
+p_balanced
+p_quality
+p_ultra
+p_custom
+upscaler
+film_clean
+picture
+aspect
+aspect_fill
+film_wide
+fill_note
+smooth_2d
+framegen
+output120
