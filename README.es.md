@@ -15,7 +15,8 @@ derechos.** Los nombres y marcas son de sus dueños y solo se usan para indicar 
 - Solo compartimos código. **No se incluye código del juego, gráficos, sonido, imagen de disco, BIOS ni claves.**
 - **Necesitas tu propia copia del juego.** El builder lee tu imagen en tu PC y no la modifica. No la pidas aquí.
 - La carpeta creada contiene tu copia del juego y es para tu uso: **no la compartas**, ni tampoco su `eboot.bin`.
-- Las normas sobre copias de seguridad y homebrew cambian según el país. Eres responsable de cumplir las del tuyo.
+
+Lee [LEGAL.md](LEGAL.md#español) antes de usar o compartir este proyecto. Ahí también está cómo contactarnos si eres titular de derechos.
 
 ## Qué necesitas
 
@@ -23,21 +24,53 @@ derechos.** Los nombres y marcas son de sus dueños y solo se usan para indicar 
 - Tu propio **Altered Beast de PS2, edición europea (SLES-53024)**, en `.iso`. Otras ediciones todavía no funcionan.
 - Una PS5 con homebrew que admita títulos nativos, con [ShadowMountPlus](https://github.com/drakmor/shadowMountPlus).
 
-## Cómo se instala
+## Paso a paso
 
-1. Descarga el ZIP de **Releases** y extráelo **completo**. La carpeta `toolchain` debe quedar junto al programa.
-2. Abre **ProjectAlteredBeast-PS5-Builder.exe**.
-3. **Archivos:** suelta tu `.iso` en la ventana y elige la carpeta de destino.
-4. **Portada:** el arte propio del proyecto o una imagen tuya y, si quieres, tu música. Suena en el builder y en la pantalla de inicio de la
-   PS5 al seleccionar el juego. Si hay un `cover.jpg` o `.png` y un `music.mp3` o `.wav` junto al programa o al `.iso`, se usan solos.
-   En la PS5, una canción de más de 85 segundos se corta ahí.
-   La carátula y la música del juego no están incluidas; las tuyas se convierten en tu PC y no deben subirse aquí.
-5. **Gráficos, Controles, Cámara, General:** el builder pasa por todos los ajustes. Pulsa **Siguiente** en cada página.
-6. **Crear:** pulsa **Crear carpeta para PS5**. Tarda varios minutos.
-7. Copia la carpeta **PPSA91988** a **/data/homebrew/** en la PS5, por ejemplo con un programa FTP.
-8. Móntala con ShadowMountPlus. El juego aparece en la pantalla de inicio.
+### 1. Prepara el builder
 
-Antes de empezar se abre la pantalla de ajustes. Durante la partida se abre manteniendo **L3 + R3**, combinación que puedes cambiar.
+1. Descarga `ProjectAlteredBeast-PS5-Builder.zip` de **Releases** y extráelo **completo**. La carpeta `toolchain` debe quedar junto al programa.
+2. Vuelca tu propio disco a un archivo `.iso`.
+3. Abre **ProjectAlteredBeast-PS5-Builder.exe**. Usa el idioma de tu sistema; se cambia abajo a la izquierda.
+
+### 2. Recorre las páginas
+
+| Página | Qué hacer |
+| --- | --- |
+| Archivos | Suelta tu `.iso` en la ventana y elige la carpeta de destino |
+| Portada | Opcional: una imagen y música tuyas para la pantalla de inicio de la PS5 |
+| Gráficos, Controles, Cámara, General | Los ajustes con los que empieza el juego. Luego puedes cambiarlos en la consola |
+| Crear | Pulsa **Crear carpeta para PS5**. El programa de tu disco se traduce y compila en tu PC: tarda varios minutos |
+
+Si hay un `cover.jpg` o `.png` y un `music.mp3` o `.wav` junto al programa o al `.iso`, se usan solos. En la PS5, una canción de más de 85
+segundos se corta ahí. La carátula y la música del juego no están incluidas; las tuyas no deben subirse aquí.
+
+### 3. Cópialo a la PS5
+
+1. Abre un servidor FTP en la consola y conéctate desde el PC, por ejemplo con FileZilla.
+2. Copia la carpeta **PPSA91988** completa a **/data/homebrew/**.
+3. Móntala con ShadowMountPlus. El juego aparece en la pantalla de inicio.
+
+### 4. Juega
+
+Primero se abre la pantalla de ajustes; ciérrala para empezar. Durante la partida, mantén **L3 + R3** para abrirla de nuevo (se puede cambiar).
+
+### Actualizar un juego que ya tienes
+
+Crea la carpeta otra vez y reemplaza solo `eboot.bin`, `sce_sys` y `gamedata`, sin `gamedata/disc.iso`, que no cambió. Conserva **userdata**:
+ahí están tus partidas y ajustes.
+
+## Problemas
+
+| Qué pasa | Qué probar |
+| --- | --- |
+| El builder no acepta el disco | Por ahora solo funciona la edición europea, SLES-53024 |
+| La creación se detiene | Revisa el espacio libre y que extrajiste el ZIP completo. Mira `%LOCALAPPDATA%\ProjectAlteredBeast-PS5-Builder\last-build.log` |
+| El builder se cierra con un aviso | Repórtalo con una captura del aviso |
+| El juego se cierra en la PS5 | Una notificación muestra las últimas líneas del registro. Repórtalo con `logs/game.log` y `logs/startup.log` |
+| Sigue la carátula o la música anterior | Vuelve a montar el juego con ShadowMountPlus |
+
+Abre un **issue** para reportar un problema e indica el firmware de tu consola. Nunca adjuntes la imagen del disco, `eboot.bin` ni otros
+archivos del juego.
 
 ## Créditos
 

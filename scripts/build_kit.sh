@@ -64,5 +64,5 @@ cp "$R/runtime/libc.prx" "$kit/title/sce_module/"
 for f in "$out"/*.exe "$kit"/*.exe; do
   if llvm-objdump-18 -d --no-show-raw-insn "$f" | grep -qE '%gs:(0x58|88)'; then echo "$f reads the system's thread-local slots" >&2; exit 1; fi
 done
-mkdir -p "$out/licenses"; cp "$root/LICENSE" "$out/"; cp "$root/CREDITS.md" "$out/"; cp "$S"/prospero/builder/Assets/licenses/* "$out/licenses/"
+mkdir -p "$out/licenses"; cp "$root/LICENSE" "$out/"; cp "$root/CREDITS.md" "$root/LEGAL.md" "$root"/README*.md "$out/"; cp "$S"/prospero/builder/Assets/licenses/* "$out/licenses/"
 du -sh "$out"
