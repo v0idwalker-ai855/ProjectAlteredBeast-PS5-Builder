@@ -13,9 +13,9 @@
 #include <dwrite.h>
 #include <shlobj.h>
 #include <shobjidl.h>
-#include <wincodec.h>
 #include <windowsx.h>
 #include <bcrypt.h>
+#include <mmsystem.h>
 
 #include <algorithm>
 #include <array>
@@ -29,6 +29,7 @@
 #include <fstream>
 #include <mutex>
 #include <stdexcept>
+#include <memory>
 #include <string>
 #include <thread>
 #include <vector>
@@ -41,6 +42,21 @@ using Bytes = std::vector<std::uint8_t>;
 
 static int g_lang = 0;  // an index of kLangCodes
 static const wchar_t *tr(int key) { return kTexts[g_lang][key]; }
+#define STBI_NO_STDIO
+#define STBI_NO_THREAD_LOCALS  // see -femulated-tls in scripts/build_kit.sh
+#define STBI_NO_HDR
+#define STBI_NO_LINEAR
+#define STB_IMAGE_IMPLEMENTATION
+#define STB_IMAGE_STATIC
+#include "stb_image.h"
+#define STBI_WRITE_NO_STDIO
+#define STB_IMAGE_WRITE_IMPLEMENTATION
+#define STB_IMAGE_WRITE_STATIC
+#include "stb_image_write.h"
+#define DR_MP3_NO_STDIO
+#define DR_MP3_IMPLEMENTATION
+#include "dr_mp3.h"
+
 struct Fail : std::runtime_error {
     std::wstring text;
     explicit Fail(std::wstring t) : std::runtime_error("failed"), text(std::move(t)) {}
@@ -52,7 +68,7 @@ static const char *const kPad[16] = {"cross", "circle", "square", "triangle", "l
 static const char *const kCombos[] = {"l3+r3", "l1+r1+l3", "l1+r1+r3", "l1+r1+select", "l2+r2+select", "select+start"};
 struct Settings {
     int pad[16] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15}, combo = 0;
-    fs::path iso, out, cover, objects;  // objects: for tests, a folder of compiled files that are taken as they are
+    fs::path iso, out, cover, music, objects;  // objects: for tests, a folder of compiled files that are taken as they are
     int scale = 4, language = 1, present = 0, aniso = 16, sharpen = 0, volume = 100, brightness = 50, contrast = 50, saturation = 50;
     int cam_speed = 100, dead_zone = 8;
     bool wide = true, fxaa = false, invert_v = false, invert_h = false, show = true, vibration = true;
@@ -204,44 +220,24 @@ static void must(const std::wstring &what, const std::wstring &command, const fs
 }
 
 // ---------------------------------------------------------------- the player's own cover: icon and backgrounds are made from it on this PC only
-template <class I> struct Com {
-    I *p = nullptr;
-    ~Com() { if (p) p->Release(); }
-    I **operator&() { return &p; }
-    I *operator->() const { return p; }
-    operator I *() const { return p; }
-};
+struct Part { int X, Y, Width, Height; };
 struct Image {
     UINT w = 0, h = 0;
     std::vector<std::uint32_t> px;  // blue in the low byte, opaque
 };
-static void good(HRESULT r) { if (FAILED(r)) throw Fail(L"The cover image could not be read or converted. Try a PNG or JPG."); }
-static IWICImagingFactory *imaging() {  // one for each thread that asks
-    static thread_local Com<IWICImagingFactory> f;
-    if (!f.p) {
-        CoInitializeEx(nullptr, COINIT_MULTITHREADED);  // in the window's thread it is an apartment already
-        good(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&f)));
-    }
-    return f;
-}
-static Image load_image(const fs::path &file) {
-    Com<IWICBitmapDecoder> decoder;
-    Com<IWICBitmapFrameDecode> frame;
-    Com<IWICFormatConverter> convert;
-    good(imaging()->CreateDecoderFromFilename(file.c_str(), nullptr, GENERIC_READ, WICDecodeMetadataCacheOnDemand, &decoder));
-    good(decoder->GetFrame(0, &frame));
-    good(imaging()->CreateFormatConverter(&convert));
-    good(convert->Initialize(frame, GUID_WICPixelFormat32bppBGRA, WICBitmapDitherTypeNone, nullptr, 0, WICBitmapPaletteTypeCustom));
-    Image i;
-    good(convert->GetSize(&i.w, &i.h));
-    if (i.w < 16 || i.h < 16 || i.w > 16384 || i.h > 16384) good(E_FAIL);
-    i.px.resize((std::size_t)i.w * i.h);
-    good(convert->CopyPixels(nullptr, i.w * 4, (UINT)(i.px.size() * 4), reinterpret_cast<BYTE *>(i.px.data())));
-    for (std::uint32_t &p : i.px) p |= 0xFF000000u;
+static Fail no_image() { return Fail(L"The cover image could not be read. Try a PNG or JPG."); }
+static Image load_image(const fs::path &file) {  // with a decoder of its own (stb_image), the same on every Windows
+    const Bytes data = read_file(file);
+    int w = 0, h = 0, n = 0;
+    if (data.size() > (64u << 20) || !stbi_info_from_memory(data.data(), (int)data.size(), &w, &h, &n) || w < 16 || h < 16 || w > 8192 || h > 8192) throw no_image();
+    std::unique_ptr<stbi_uc, void (*)(void *)> rgb(stbi_load_from_memory(data.data(), (int)data.size(), &w, &h, &n, 3), stbi_image_free);
+    if (!rgb) throw no_image();
+    Image i{(UINT)w, (UINT)h, std::vector<std::uint32_t>((std::size_t)w * h)};
+    for (std::size_t k = 0; k < i.px.size(); ++k) i.px[k] = 0xFF000000u | rgb.get()[k * 3] << 16 | rgb.get()[k * 3 + 1] << 8 | rgb.get()[k * 3 + 2];
     return i;
 }
 // a cubic filter in both directions, sharp or (soft) smooth without steps however large it gets
-static Image scaled(const Image &from, WICRect part, UINT w, UINT h, bool soft = false) {
+static Image scaled(const Image &from, Part part, UINT w, UINT h, bool soft = false) {
     const auto curve = [soft](float x) {
         x = std::fabs(x);
         if (x >= 2) return 0.f;
@@ -296,10 +292,10 @@ static Image scaled(const Image &from, WICRect part, UINT w, UINT h, bool soft =
     return out;
 }
 // the largest part with that shape; of a tall picture it is a little above the middle, where the title and the faces are
-static WICRect part_of(const Image &i, double shape) {
-    WICRect r{0, 0, (INT)i.w, (INT)i.h};
-    if ((double)i.w / i.h > shape) r.Width = std::max(1, (INT)(i.h * shape)), r.X = (i.w - r.Width) / 2;
-    else r.Height = std::max(1, (INT)(i.w / shape)), r.Y = (INT)((i.h - r.Height) * .4);
+static Part part_of(const Image &i, double shape) {
+    Part r{0, 0, (int)i.w, (int)i.h};
+    if ((double)i.w / i.h > shape) r.Width = std::max(1, (int)(i.h * shape)), r.X = (i.w - r.Width) / 2;
+    else r.Height = std::max(1, (int)(i.w / shape)), r.Y = (int)((i.h - r.Height) * .4);
     return r;
 }
 static Image cover_icon(const Image &i, UINT size) { return scaled(i, part_of(i, 1), size, size); }
@@ -310,7 +306,7 @@ static Image cover_wide(const Image &i, UINT w, UINT h) {
     const Image tiny = scaled(i, part_of(i, (double)w / h), 24, 14);
     Image out = scaled(tiny, {0, 0, 24, 14}, w, h, true);
     const UINT cw = std::min(w, (UINT)(h * shape));
-    const Image c = scaled(i, {0, 0, (INT)i.w, (INT)i.h}, cw, h);
+    const Image c = scaled(i, {0, 0, (int)i.w, (int)i.h}, cw, h);
     const UINT x0 = w - cw, fade = cw / 4;
     for (UINT y = 0; y < h; ++y)
         for (UINT x = 0; x < w; ++x) {
@@ -325,22 +321,12 @@ static Image cover_wide(const Image &i, UINT w, UINT h) {
     return out;
 }
 static void write_png(const Image &i, const fs::path &file) {
-    Com<IWICStream> stream;
-    Com<IWICBitmapEncoder> encoder;
-    Com<IWICBitmapFrameEncode> frame;
-    good(imaging()->CreateStream(&stream));
-    good(stream->InitializeFromFilename(file.c_str(), GENERIC_WRITE));
-    good(imaging()->CreateEncoder(GUID_ContainerFormatPng, nullptr, &encoder));
-    good(encoder->Initialize(stream, WICBitmapEncoderNoCache));
-    good(encoder->CreateNewFrame(&frame, nullptr));
-    good(frame->Initialize(nullptr));
-    good(frame->SetSize(i.w, i.h));
-    WICPixelFormatGUID format = GUID_WICPixelFormat32bppBGRA;
-    good(frame->SetPixelFormat(&format));
-    if (!IsEqualGUID(format, GUID_WICPixelFormat32bppBGRA)) good(E_FAIL);
-    good(frame->WritePixels(i.h, i.w * 4, (UINT)(i.px.size() * 4), reinterpret_cast<BYTE *>(const_cast<std::uint32_t *>(i.px.data()))));
-    good(frame->Commit());
-    good(encoder->Commit());
+    std::vector<std::uint8_t> rgb(i.px.size() * 3);
+    for (std::size_t k = 0; k < i.px.size(); ++k) rgb[k * 3] = i.px[k] >> 16, rgb[k * 3 + 1] = i.px[k] >> 8, rgb[k * 3 + 2] = i.px[k];
+    Bytes png;
+    if (!stbi_write_png_to_func([](void *to, void *data, int size) { static_cast<Bytes *>(to)->insert(static_cast<Bytes *>(to)->end(), (std::uint8_t *)data, (std::uint8_t *)data + size); },
+                                &png, (int)i.w, (int)i.h, 3, rgb.data(), (int)i.w * 3)) throw no_image();
+    write_file(file, png.data(), png.size());
 }
 // BC7, mode 6 only: one line of colours with 16 steps for each 4 x 4 block
 static void bc7_block(const std::uint32_t (&px)[16], std::uint8_t *out) {
@@ -408,6 +394,55 @@ static void write_dds(const Image &i, const fs::path &file) {
     write_file(file, d.data(), d.size());
 }
 
+// ---------------------------------------------------------------- the player's own music: heard here and on the console's home screen
+struct Sound {
+    UINT rate = 0;
+    std::vector<std::int16_t> samples;  // left, right, left…
+};
+static Fail no_sound() { return Fail(L"The music could not be read. Use an MP3 or a 16-bit WAV file."); }
+static Sound load_sound(const fs::path &file) {
+    const Bytes data = read_file(file);
+    Sound s;
+    const auto u16 = [&](std::size_t at) { return (UINT)(data[at] | data[at + 1] << 8); };
+    const auto u32 = [&](std::size_t at) { return u16(at) | u16(at + 2) << 16; };
+    const std::int16_t *pcm = nullptr;
+    std::size_t frames = 0;
+    UINT channels = 0;
+    drmp3_int16 *mp3 = nullptr;
+    if (data.size() > 44 && !std::memcmp(data.data(), "RIFF", 4) && !std::memcmp(&data[8], "WAVE", 4)) {
+        UINT bits = 0;
+        for (std::size_t at = 12; at + 8 <= data.size();) {
+            const std::size_t size = std::min<std::size_t>(u32(at + 4), data.size() - at - 8);
+            if (!std::memcmp(&data[at], "fmt ", 4) && size >= 16) channels = u16(at + 10), s.rate = u32(at + 12), bits = u16(at + 22);
+            if (!std::memcmp(&data[at], "data", 4) && channels && bits == 16) { pcm = reinterpret_cast<const std::int16_t *>(&data[at + 8]), frames = size / 2 / channels; break; }
+            at += 8 + size + (size & 1);
+        }
+    } else {
+        drmp3_config config{};
+        drmp3_uint64 count = 0;
+        mp3 = drmp3_open_memory_and_read_pcm_frames_s16(data.data(), data.size(), &config, &count, nullptr);
+        pcm = mp3, frames = (std::size_t)count, channels = config.channels, s.rate = config.sampleRate;
+    }
+    if (pcm && frames && (channels == 1 || channels == 2) && s.rate >= 8000 && s.rate <= 192000) {
+        frames = std::min<std::size_t>(frames, (std::size_t)s.rate * 600);
+        s.samples.resize(frames * 2);
+        for (std::size_t i = 0; i < frames; ++i) s.samples[i * 2] = pcm[i * channels], s.samples[i * 2 + 1] = pcm[i * channels + channels - 1];
+    }
+    drmp3_free(mp3, nullptr);
+    if (s.samples.size() < s.rate) throw no_sound();
+    return s;
+}
+static void write_wav(const Sound &s, float gain, const fs::path &file) {
+    const std::uint32_t bytes = (std::uint32_t)s.samples.size() * 2, head[11] = {0x46464952, bytes + 36, 0x45564157, 0x20746D66, 16, 0x00020001, s.rate, s.rate * 4, 0x00100004, 0x61746164, bytes};
+    Bytes out(44 + bytes);
+    std::memcpy(out.data(), head, 44);
+    for (std::size_t i = 0; i < s.samples.size(); ++i) {
+        const std::int16_t v = (std::int16_t)(s.samples[i] * gain);
+        std::memcpy(&out[44 + i * 2], &v, 2);
+    }
+    write_file(file, out.data(), out.size());
+}
+
 // ---------------------------------------------------------------- the build
 static void copy_with_progress(const fs::path &from, const fs::path &to, int first, int last) {
     struct State { int first, last; } state{first, last};
@@ -451,6 +486,7 @@ static fs::path build(const Settings &s) {
     fs::create_directories(work / L"gen"), fs::create_directories(work / L"vu1"), fs::create_directories(work / L"vu0"), fs::create_directories(work / L"obj");
 
     g_stage = 2;
+    if (!s.music.empty()) load_sound(s.music);
     if (!s.cover.empty()) load_image(s.cover);  // a picture that cannot be read is noticed before the long part
     say(L"2/6  Translating the game's code to C++…");
     g_percent = 3;
@@ -551,6 +587,12 @@ static fs::path build(const Settings &s) {
         const Image picture = cover_wide(cover, 3840, 2160);
         write_dds(picture, partial / L"sce_sys" / L"pic0.dds");
         write_dds(picture, partial / L"sce_sys" / L"pic1.dds");
+    }
+    if (!s.music.empty()) {  // the console plays it while the game is selected on the home screen
+        say(L"     Making the home screen's music from " + s.music.filename().wstring());
+        write_wav(load_sound(s.music), .5f, work / L"music.wav");  // as loud as the console's own sounds
+        must(L"wav_to_at9", q(tools / L"wav_to_at9.exe") + L" music.wav snd0.at9", work);
+        fs::rename(work / L"snd0.at9", partial / L"sce_sys" / L"snd0.at9");
     }
     write_file(partial / L"gamedata" / name, elf.data(), elf.size());
     static const char *const kLanguages[] = {"", "en", "fr", "es", "de", "it"};
@@ -747,25 +789,28 @@ static bool button(const std::wstring &s, Rect r, bool strong, bool usable = tru
 }
 static void note(const std::wstring &s) { g_note = s, g_note_until = g_now + 4; }
 static void go(Page p) {
+    g_click = g_enter = false, g_key = 0;  // used up
     if (p == g_page) return;
     g_page_step = p > g_page ? 1 : -1, g_page = p, g_page_in = 0, g_open_list = 0, g_focus = 0;
 }
-// a cover.jpg (or .png and so on) beside the builder or beside the disc image is taken by itself
+// a cover.jpg (or .png and so on) and a music.mp3 (or .wav) beside the builder or beside the disc image are taken by themselves
 static void find_cover(const fs::path &folder) {
-    if (!g_set.cover.empty() || folder.empty()) return;
+    if (folder.empty()) return;
     std::error_code e;
-    for (const wchar_t *kind : {L"jpg", L"png", L"jpeg", L"webp", L"bmp"})
-        if (const fs::path p = folder / (std::wstring(L"cover.") + kind); fs::is_regular_file(p, e)) { g_set.cover = p; return; }
+    const auto look = [&](fs::path &to, const wchar_t *name, std::initializer_list<const wchar_t *> kinds) {
+        if (to.empty()) for (const wchar_t *kind : kinds) if (const fs::path p = folder / (std::wstring(name) + kind); fs::is_regular_file(p, e)) { to = p; return; }
+    };
+    look(g_set.cover, L"cover", {L".jpg", L".png", L".jpeg", L".bmp"}), look(g_set.music, L"music", {L".mp3", L".wav"});
 }
-static fs::path pick(int what) {  // 0 the disc image, 1 a folder, 2 a picture
+static fs::path pick(int what) {  // 0 the disc image, 1 a folder, 2 a picture, 3 music
     const bool folder = what == 1;
     IFileDialog *d = nullptr;
     fs::path out;
     if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&d)))) return out;
     if (folder) d->SetOptions(FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM);
     else {
-        const COMDLG_FILTERSPEC types[] = {{L"PS2 (*.iso)", L"*.iso"}, {L"PNG, JPG, BMP, WebP", L"*.png;*.jpg;*.jpeg;*.bmp;*.webp"}};
-        d->SetFileTypes(1, types + (what == 2));
+        const COMDLG_FILTERSPEC types[] = {{L"PS2 (*.iso)", L"*.iso"}, {L"PNG, JPG, BMP", L"*.png;*.jpg;*.jpeg;*.bmp"}, {L"MP3, WAV", L"*.mp3;*.wav"}};
+        d->SetFileTypes(1, types + (what == 2 ? 1 : what == 3 ? 2 : 0));
     }
     IShellItem *item = nullptr;
     PWSTR path = nullptr;
@@ -839,6 +884,51 @@ static void icon(int which, float x, float y, Col c) {
     if (which == P_build) { line(x - 5, y - 7, x + 7, y, c, 2), line(x + 7, y, x - 5, y + 7, c, 2), line(x - 5, y + 7, x - 5, y - 7, c, 2); }
     if (which == P_tutorial) { stroke({x - 8, y - 8, 16, 16}, 8, c, 1, 1.7f); line(x, y - 1, x, y + 4, c, 2); circle(x, y - 4, 1.4f, c); }
 }
+// The music plays over and over while the window is open; the switch is in the sidebar
+static struct Player {
+    fs::path of;
+    bool on = true, playing = false;
+    struct Load { std::atomic<int> state{0}; Sound sound; };  // read on a thread of its own, as the cover
+    std::shared_ptr<Load> load;
+    HWAVEOUT out = nullptr;
+    WAVEHDR head{};
+} g_player;
+static void music_stop() {
+    if (g_player.out) waveOutReset(g_player.out), waveOutUnprepareHeader(g_player.out, &g_player.head, sizeof g_player.head), waveOutClose(g_player.out);
+    g_player.out = nullptr, g_player.playing = false;
+}
+static void music() {
+    Player &m = g_player;
+    if (m.of != g_set.music) {
+        music_stop();
+        m.of = g_set.music, m.load.reset();
+        if (!m.of.empty()) {
+            m.load = std::make_shared<Player::Load>();
+            std::thread([to = m.load, file = m.of] {
+                try {
+                    to->sound = load_sound(file);
+                    for (std::int16_t &v : to->sound.samples) v = (std::int16_t)(v * .35f);  // behind the window, not in front of it
+                    to->state = 1;
+                } catch (...) { to->state = 2; }
+            }).detach();
+        }
+    }
+    if (!m.load) return;
+    if (m.load->state == 2) { note(no_sound().text), g_set.music.clear(); return; }
+    if (m.load->state != 1) return;
+    if (!m.out && m.on) {
+        const Sound &s = m.load->sound;
+        WAVEFORMATEX f{WAVE_FORMAT_PCM, 2, s.rate, s.rate * 4, 4, 16, 0};
+        if (waveOutOpen(&m.out, WAVE_MAPPER, &f, 0, 0, CALLBACK_NULL) != MMSYSERR_NOERROR) { m.out = nullptr, m.on = false; return; }  // no sound device
+        m.head = {};
+        m.head.lpData = reinterpret_cast<LPSTR>(const_cast<std::int16_t *>(s.samples.data())), m.head.dwBufferLength = (DWORD)(s.samples.size() * 2);
+        m.head.dwFlags = WHDR_BEGINLOOP | WHDR_ENDLOOP, m.head.dwLoops = 0xFFFFFFFF;
+        waveOutPrepareHeader(m.out, &m.head, sizeof m.head);
+        m.head.dwFlags |= WHDR_BEGINLOOP | WHDR_ENDLOOP;
+        waveOutWrite(m.out, &m.head, sizeof m.head), m.playing = true;
+    }
+    if (m.out && m.on != m.playing) m.on ? waveOutRestart(m.out) : waveOutPause(m.out), m.playing = m.on;
+}
 static void sidebar() {
     const Rect s = at(0, 0, kSideW, kH);
     fill(s, 0, kSide, .93f);
@@ -860,6 +950,7 @@ static void sidebar() {
         if (done) circle(mx(kSideW - 32, 0), 140 + i * 52.f, 4, kGreen);
         if (i == P_build && g_busy) circle(mx(kSideW - 32, 0), 140 + i * 52.f, 4 + (float)std::sin(g_now * 6), kGold);
     }
+    if (!g_set.music.empty()) toggle(T_b_music_short, g_player.on, 14, kH - 108, kSideW - 28);
     std::vector<std::wstring> languages;
     for (int i = 0; i < kLangCount; ++i) languages.push_back(kTexts[i][T_name]);
     int now = g_lang;
@@ -917,8 +1008,13 @@ static void page_files(float x, float w) {
     words(tr(T_b_legal), at(x, 474, w, 60), 12, kSoft, 0, false, true);
     steps(x, w, iso_ok() && out_ok());
 }
+struct Pictures {  // made on a thread of its own, so the window never waits for them
+    std::atomic<int> state{0};  // 0 working, 1 there, 2 failed
+    Image square, wide;
+};
 static struct Preview {  // the cover as the console will show it
     fs::path of = L"?";
+    std::shared_ptr<Pictures> made;
     ID2D1HwndRenderTarget *target = nullptr;
     ID2D1Bitmap *square = nullptr, *wide = nullptr;
 } g_preview;
@@ -930,15 +1026,26 @@ static ID2D1Bitmap *bitmap(const Image &i) {
     return b;
 }
 static void preview() {
-    if (g_preview.of == g_set.cover && g_preview.target == g_rt) return;
-    if (g_preview.target == g_rt) drop(g_preview.square), drop(g_preview.wide);
-    g_preview = {g_set.cover, g_rt, nullptr, nullptr};
-    try {
-        const Image i = load_image(g_set.cover.empty() ? kit() / L"title" / L"sce_sys" / L"icon0.png" : g_set.cover);
-        g_preview.square = bitmap(cover_icon(i, 260));
-        if (!g_set.cover.empty()) g_preview.wide = bitmap(cover_wide(i, 464, 260));
-    } catch (const Fail &f) {
-        if (!g_set.cover.empty()) note(f.text), g_set.cover.clear(), g_preview.of = L"?";
+    if (g_preview.of != g_set.cover) {
+        drop(g_preview.square), drop(g_preview.wide);
+        g_preview.of = g_set.cover, g_preview.target = nullptr, g_preview.made = std::make_shared<Pictures>();
+        const bool own = !g_set.cover.empty();
+        std::thread([to = g_preview.made, own, file = own ? g_set.cover : kit() / L"title" / L"sce_sys" / L"icon0.png"] {
+            try {
+                const Image i = load_image(file);
+                to->square = cover_icon(i, 260);
+                if (own) to->wide = cover_wide(i, 464, 260);
+                to->state = 1;
+            } catch (...) { to->state = 2; }
+        }).detach();
+    }
+    const int state = g_preview.made->state;
+    if (state == 0) g_moving = true;
+    if (state == 2 && !g_set.cover.empty()) note(no_image().text), g_set.cover.clear();
+    if (state == 1 && g_preview.target != g_rt) {  // bitmaps belong to the window's target: made again with a new one
+        drop(g_preview.square), drop(g_preview.wide);
+        g_preview.target = g_rt, g_preview.square = bitmap(g_preview.made->square);
+        if (g_preview.made->wide.w) g_preview.wide = bitmap(g_preview.made->wide);
     }
 }
 static void picture(ID2D1Bitmap *b, Rect r, float a) {
@@ -967,6 +1074,12 @@ static void page_cover(float x, float w) {
     words(g_set.cover.empty() ? L"Project Altered Beast" : g_set.cover.filename().wstring(), at(x + 16, 468, w - 322, 46), 14, g_set.cover.empty() ? kSoft : kGreen);
     if (button(tr(T_b_browse), at(x + w - 278, 468, 133, 46), false)) if (const fs::path p = pick(2); !p.empty()) g_set.cover = p;
     if (button(tr(T_defaults), at(x + w - 133, 468, 133, 46), false, !g_set.cover.empty(), 13)) g_set.cover.clear();
+    fill(at(x, 526, w - 290, 46), 12, kCard, .95f);
+    const float mx0 = mx(x + 26, 0);  // a note
+    circle(mx0 - 4, 555, 3.6f, kGold), circle(mx0 + 6, 552, 3.6f, kGold), line(mx0 - 1, 555, mx0 - 1, 541, kGold, 1.8f), line(mx0 + 9, 552, mx0 + 9, 538, kGold, 1.8f), line(mx0 - 1, 541, mx0 + 9, 538, kGold, 2.4f);
+    words(g_set.music.empty() ? tr(T_b_music) : g_set.music.filename().wstring(), at(x + 48, 526, w - 354, 46), 14, g_set.music.empty() ? kSoft : kGreen);
+    if (button(tr(T_b_browse), at(x + w - 278, 526, 133, 46), false)) if (const fs::path p = pick(3); !p.empty()) g_set.music = p, g_player.on = true;
+    if (button(tr(T_defaults), at(x + w - 133, 526, 133, 46), false, !g_set.music.empty(), 13)) g_set.music.clear();
     steps(x, w);
 }
 static void page_graphics(float x, float w) {
@@ -1162,14 +1275,15 @@ static void frame() {
     g_rt->SetTransform(&scale);
     scenery();
     const float e = 1 - (1 - g_page_in) * (1 - g_page_in) * (1 - g_page_in), slide = (1 - e) * 46 * g_page_step, x = kSideW + 40 + slide, w = kW - kSideW - 80;
-    if (g_page == P_files) page_files(x, w);
-    if (g_page == P_cover) page_cover(x, w);
-    if (g_page == P_graphics) page_graphics(x, w);
-    if (g_page == P_controls) page_controls(x, w);
-    if (g_page == P_camera) page_camera(x, w);
-    if (g_page == P_general) page_general(x, w);
-    if (g_page == P_build) page_build(x, w);
-    if (g_page == P_tutorial) page_tutorial(x, w);
+    const Page now = g_page;  // one page in one frame: a click that turns the page must not press the next page's button too
+    if (now == P_files) page_files(x, w);
+    if (now == P_cover) page_cover(x, w);
+    if (now == P_graphics) page_graphics(x, w);
+    if (now == P_controls) page_controls(x, w);
+    if (now == P_camera) page_camera(x, w);
+    if (now == P_general) page_general(x, w);
+    if (now == P_build) page_build(x, w);
+    if (now == P_tutorial) page_tutorial(x, w);
     if (e < 1) fill(at(kSideW, 0, kW - kSideW, kH), 0, kBack, 1 - e);
     sidebar();
     if (g_note_until > g_now) {
@@ -1178,7 +1292,7 @@ static void frame() {
         fill(r, 21, kGold, a), words(g_note, {r.x + 16, r.y, r.w - 32, r.h}, 14, kDark, 1, true, false, a);
     }
     draw_list();
-    if (g_rt->EndDraw() == (HRESULT)D2DERR_RECREATE_TARGET) drop(g_brush), drop(g_rt);
+    if (g_rt->EndDraw() == (HRESULT)D2DERR_RECREATE_TARGET) drop(g_preview.square), drop(g_preview.wide), g_preview.target = nullptr, drop(g_brush), drop(g_rt);
     if (g_release) g_drag = 0;
     if (g_focus > g_next) g_focus = 1;
     if (g_focus < 0) g_focus = g_next;
@@ -1210,9 +1324,10 @@ static LRESULT CALLBACK proc(HWND w, UINT m, WPARAM a, LPARAM b) {
         if (DragQueryFileW((HDROP)a, 0, p, 32768)) {
             std::wstring kind = fs::path(p).extension().wstring();
             for (wchar_t &c : kind) c = towlower(c);
-            const bool picture = kind == L".png" || kind == L".jpg" || kind == L".jpeg" || kind == L".bmp" || kind == L".webp";
-            (picture ? g_set.cover : fs::is_directory(p, e) ? g_set.out : g_set.iso) = p;
-            if (!picture) find_cover(g_set.iso.parent_path()), go(P_files);
+            const bool picture = kind == L".png" || kind == L".jpg" || kind == L".jpeg" || kind == L".bmp";
+            const bool sound = kind == L".mp3" || kind == L".wav";
+            (picture ? g_set.cover : sound ? g_set.music : fs::is_directory(p, e) ? g_set.out : g_set.iso) = p;
+            if (!picture && !sound) find_cover(g_set.iso.parent_path()), go(P_files);
             else if (g_reached >= P_cover) go(P_cover);
         }
         DragFinish((HDROP)a);
@@ -1252,7 +1367,30 @@ static int system_language() {
     return 0;
 }
 
+// If the program itself fails: where, in a file and in a box, so that it can be reported
+static LONG WINAPI on_crash(EXCEPTION_POINTERS *e) {
+    static wchar_t text[1200], name[MAX_PATH], folder[MAX_PATH];
+    HMODULE m = nullptr;
+    void *at = e->ExceptionRecord->ExceptionAddress;
+    GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCWSTR)at, &m);
+    GetModuleFileNameW(m, name, MAX_PATH);
+    int n = swprintf(text, 1200, L"Project Altered Beast - PS5 Builder stopped.\r\ncode %08lx at %ls + %llx, page %d\r\n", e->ExceptionRecord->ExceptionCode, name, (unsigned long long)((char *)at - (char *)m), (int)g_page);
+    void *stack[24];
+    const char *self = (const char *)GetModuleHandleW(nullptr);
+    const USHORT count = CaptureStackBackTrace(0, 24, stack, nullptr);
+    for (USHORT i = 0; i < count && n < 1000; ++i) n += swprintf(text + n, 1200 - n, L"%llx ", (unsigned long long)((const char *)stack[i] - self));
+    GetEnvironmentVariableW(L"LOCALAPPDATA", folder, MAX_PATH - 60);
+    wcscat(folder, L"\\ProjectAlteredBeast-PS5-Builder"), CreateDirectoryW(folder, nullptr), wcscat(folder, L"\\crash.txt");
+    const HANDLE f = CreateFileW(folder, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
+    DWORD written;
+    if (f != INVALID_HANDLE_VALUE) WriteFile(f, text, n * 2, &written, nullptr), CloseHandle(f);
+    MessageBoxW(nullptr, text, L"Project Altered Beast", MB_ICONERROR);
+    TerminateProcess(GetCurrentProcess(), 3);
+    return EXCEPTION_EXECUTE_HANDLER;
+}
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
+    SetUnhandledExceptionFilter(on_crash);
+    std::set_terminate([] { RaiseException(0xE0AB0001, EXCEPTION_NONCONTINUABLE, 0, nullptr); });
     g_lang = system_language();
     g_job = CreateJobObjectW(nullptr, nullptr);
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION limit{};
@@ -1272,7 +1410,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
         g_console = true, g_lang = 0;
         Settings s;
         s.iso = argv[2], s.out = argv[3];
-        for (int i = 4; i < argc; ++i) if (!std::wcscmp(argv[i], L"--no-widescreen")) s.wide = false; else if (!std::wcscmp(argv[i], L"--objects") && i + 1 < argc) s.objects = argv[i + 1]; else if (!std::wcscmp(argv[i], L"--cover") && i + 1 < argc) s.cover = argv[i + 1];
+        for (int i = 4; i < argc; ++i) if (!std::wcscmp(argv[i], L"--no-widescreen")) s.wide = false; else if (!std::wcscmp(argv[i], L"--objects") && i + 1 < argc) s.objects = argv[i + 1]; else if (!std::wcscmp(argv[i], L"--cover") && i + 1 < argc) s.cover = argv[i + 1]; else if (!std::wcscmp(argv[i], L"--music") && i + 1 < argc) s.music = argv[i + 1];
         try { build(s); return 0; }
         catch (const Fail &f) { say(L"ERROR: " + f.text); }
         catch (const std::exception &e) { say(L"ERROR: " + wide(e.what())); }
@@ -1284,6 +1422,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
         if (!std::wcscmp(argv[i], L"--iso")) g_set.iso = argv[i + 1];
         if (!std::wcscmp(argv[i], L"--out")) g_set.out = argv[i + 1];
         if (!std::wcscmp(argv[i], L"--cover")) g_set.cover = argv[i + 1];
+        if (!std::wcscmp(argv[i], L"--music")) g_set.music = argv[i + 1];
     }
     find_cover(kit().parent_path());
     find_cover(g_set.iso.parent_path());
@@ -1322,6 +1461,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
             TranslateMessage(&msg), DispatchMessageW(&msg);
         }
         if (IsIconic(g_main)) { MsgWaitForMultipleObjects(0, nullptr, FALSE, 200, QS_ALLINPUT); continue; }
+        music();
         frame();  // waits for the screen's refresh by itself
         if (GetForegroundWindow() != g_main) MsgWaitForMultipleObjects(0, nullptr, FALSE, 50, QS_ALLINPUT);  // in the background: twenty a second, the compilers need the processor
     }

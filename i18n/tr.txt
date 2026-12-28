@@ -84,3 +84,5 @@ PS5 ana ekranı için kendi görseliniz. Seçilmezse projenin çizimi kullanıl�
 İleri
 Geri
 Kapak
+Müzik (isteğe bağlı)
+Müzik

@@ -28,8 +28,9 @@ derechos.** Los nombres y marcas son de sus dueños y solo se usan para indicar 
 1. Descarga el ZIP de **Releases** y extráelo **completo**. La carpeta `toolchain` debe quedar junto al programa.
 2. Abre **ProjectAlteredBeast-PS5-Builder.exe**.
 3. **Archivos:** suelta tu `.iso` en la ventana y elige la carpeta de destino.
-4. **Portada:** el arte propio del proyecto o una imagen tuya. Si hay un `cover.jpg` o `cover.png` junto al programa o al `.iso`, se usa solo.
-   La carátula del juego no está incluida; la tuya se convierte en tu PC y no debe subirse aquí.
+4. **Portada:** el arte propio del proyecto o una imagen tuya y, si quieres, tu música. Suena en el builder y en la pantalla de inicio de la
+   PS5 al seleccionar el juego. Si hay un `cover.jpg` o `.png` y un `music.mp3` o `.wav` junto al programa o al `.iso`, se usan solos.
+   La carátula y la música del juego no están incluidas; las tuyas se convierten en tu PC y no deben subirse aquí.
 5. **Gráficos, Controles, Cámara, General:** el builder pasa por todos los ajustes. Pulsa **Siguiente** en cada página.
 6. **Crear:** pulsa **Crear carpeta para PS5**. Tarda varios minutos.
 7. Copia la carpeta **PPSA91988** a **/data/homebrew/** en la PS5, por ejemplo con un programa FTP.

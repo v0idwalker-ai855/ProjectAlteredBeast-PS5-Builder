@@ -84,3 +84,5 @@ Tu propia imagen para la pantalla de inicio de la PS5. Si no eliges, se usa la d
 Siguiente
 Atrás
 Portada
+Música (opcional)
+Música
