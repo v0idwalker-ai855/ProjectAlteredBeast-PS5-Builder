@@ -7,6 +7,16 @@ Crea **Altered Beast** (el juego de PlayStation 2 de 2005) como título homebrew
 > **Estado: inicial.** El builder y el título compilan y pasan las comprobaciones. Las pruebas en consola acaban de empezar: puede haber
 > fallos. Si encuentras uno, repórtalo con tu registro.
 
+## ¿Qué es esto?
+
+*Altered Beast* (en Japón, *Juuouki: Project Altered Beast*) salió para PlayStation 2 en 2005 y nunca llegó a consolas más nuevas. Este proyecto
+te permite jugar **tu propia copia** en una PS5 con homebrew.
+
+- **Es un programa de Windows, no el juego.** Le das la imagen de tu disco y él crea en tu PC un título para PS5.
+- **No es un emulador corriente.** El código de PS2 del juego se traduce a C++ y se compila para el procesador de la PS5. El renderizador de PCSX2
+  dibuja la imagen con Vulkan, hasta a 8 veces la resolución original.
+- **No es una descarga del juego.** Sin tu propio disco no hay nada que jugar.
+
 ## Sin archivos del juego y sin afiliación
 
 Proyecto de fans no oficial y sin fines comerciales. **No está afiliado, respaldado ni relacionado con SEGA, Sony ni ningún otro titular de

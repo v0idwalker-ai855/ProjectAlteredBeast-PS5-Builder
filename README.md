@@ -7,8 +7,18 @@ Choose your settings on the PC, then create a complete **PPSA91988** folder read
 
 ![Files page](docs/screenshots/files.png)
 
-> **Status: early.** The builder and the title compile and pass our tests on a PC. Console testing has just started, so expect
-> problems and please report them with your log.
+> **Status: early.** The builder and the title compile and pass our tests on a PC. Console testing has just started and
+> gameplay on a PS5 is not confirmed yet, so expect problems and please report them with your log.
+
+## What is this?
+
+*Altered Beast* (known in Japan as *Juuouki: Project Altered Beast*) came out for the PlayStation 2 in 2005 and was never released for newer
+consoles. This project lets you play **your own copy** on a PS5 with homebrew.
+
+- **It is a Windows program, not the game.** You give it your disc image and it makes a PS5 title out of it, on your PC.
+- **It is not an ordinary emulator.** The game's PS2 code is translated to C++ and compiled for the PS5's processor. PCSX2's renderer draws the
+  picture through Vulkan, in up to 8 times the original resolution.
+- **It is not a download of the game.** Without your own disc there is nothing to play.
 
 ## No game files, no affiliation
 
