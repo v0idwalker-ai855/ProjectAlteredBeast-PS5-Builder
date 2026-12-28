@@ -590,7 +590,17 @@ static fs::path build(const Settings &s) {
     }
     if (!s.music.empty()) {  // the console plays it while the game is selected on the home screen
         say(L"     Making the home screen's music from " + s.music.filename().wstring());
-        write_wav(load_sound(s.music), .5f, work / L"music.wav");  // as loud as the console's own sounds
+        Sound song = load_sound(s.music);
+        // The console takes 2 MB: 85 seconds at 192 kbit/s (at lower rates some decoders find faults in what the encoder writes). A longer song
+        // ends there, softly, and starts again.
+        if (const std::size_t most = (std::size_t)song.rate * 85, soft = (std::size_t)song.rate * 4; song.samples.size() / 2 > most) {
+            song.samples.resize(most * 2);
+            for (std::size_t i = 0; i < soft * 2; ++i) {
+                std::int16_t &v = song.samples[song.samples.size() - 1 - i];
+                v = (std::int16_t)(v * (float)(i / 2) / soft);
+            }
+        }
+        write_wav(song, .5f, work / L"music.wav");  // as loud as the console's own sounds
         must(L"wav_to_at9", q(tools / L"wav_to_at9.exe") + L" music.wav snd0.at9", work);
         fs::rename(work / L"snd0.at9", partial / L"sce_sys" / L"snd0.at9");
     }

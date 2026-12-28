@@ -37,6 +37,7 @@ or to a release.
 3. **Files:** drop your `.iso` into the window and choose the output folder.
 4. **Cover:** the project's own art, or a picture of yours, and music of yours if you like. The music plays in the builder and on the PS5's home
    screen while the game is selected. A `cover.jpg` or `.png` and a `music.mp3` or `.wav` beside the program or the `.iso` are taken by themselves.
+   On the PS5 a song longer than 85 seconds is cut there.
 5. **Graphics, Controls, Camera, General:** the builder goes through every setting. Press **Next** on each page.
 6. **Build:** press **Create PS5 folder**. Your disc's program is translated and compiled on your PC, which takes several minutes.
 7. Copy the finished **PPSA91988** folder to **/data/homebrew/** on the PS5, with an FTP program for example.
