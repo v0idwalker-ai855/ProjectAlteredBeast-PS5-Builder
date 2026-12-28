@@ -64,6 +64,7 @@ cp "$root"/ps5/sce_sys/{param.json,icon0.png,pic0.dds,pic1.dds} "$kit/title/sce_
 cp "$R/runtime/libc.prx" "$kit/title/sce_module/"
 "$win-windres" -I "$root/builder" "$root/builder/builder.rc" -o "$root/build/builder.res.o"
 "${cl[@]}" -municode -mwindows "$root/builder/builder.cpp" "$root/build/builder.res.o" -o "$out/ProjectAlteredBeast-PS5-Builder.exe" -ld2d1 -ldwrite -ldwmapi -lole32 -luuid -lshell32 -lbcrypt -lwinmm
+cp "$root/port/pcsx2-gs/pcsx2/GS/Renderers/Vulkan/ps5sx2/framegen/LICENSE.txt" "$out/licenses/FSR3-FRAMEGEN-MIT.txt"
 for f in "$out"/*.exe "$kit"/*.exe; do
   if llvm-objdump-18 -d --no-show-raw-insn "$f" | grep -qE '%gs:(0x58|88)'; then echo "$f reads the system's thread-local slots" >&2; exit 1; fi
 done

@@ -3,6 +3,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 
 namespace
@@ -63,6 +65,7 @@ void FrameGen::Destroy()
 		vkDestroyDescriptorSetLayout(m_device, m_set_layout, nullptr);
 	if (m_sampler != VK_NULL_HANDLE)
 		vkDestroySampler(m_device, m_sampler, nullptr);
+	m_maker.reset();
 	*this = FrameGen();
 }
 
@@ -70,7 +73,7 @@ bool FrameGen::Make(Image& i, std::uint32_t w, std::uint32_t h, VkFormat format)
 {
 	i.w = w, i.h = h;
 	const VkImageCreateInfo info = {VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, nullptr, 0, VK_IMAGE_TYPE_2D, format, {w, h, 1}, 1, 1, VK_SAMPLE_COUNT_1_BIT, VK_IMAGE_TILING_OPTIMAL,
-		VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, VK_SHARING_MODE_EXCLUSIVE, 0, nullptr, VK_IMAGE_LAYOUT_UNDEFINED};
+		VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT, VK_SHARING_MODE_EXCLUSIVE, 0, nullptr, VK_IMAGE_LAYOUT_UNDEFINED};
 	if (vkCreateImage(m_device, &info, nullptr, &i.image) != VK_SUCCESS)
 		return false;
 	VkMemoryRequirements need;
@@ -140,6 +143,7 @@ void FrameGen::Free(Buffer& b)
 
 void FrameGen::FreePictures()
 {
+	m_maker.reset(), m_made = false;
 	for (Picture& p : m_picture)
 	{
 		Free(p.color);
@@ -261,7 +265,7 @@ void FrameGen::Take(VkCommandBuffer cmd, VkImageView picture, VkImageView scene)
 	Run(cmd, COPY, b, {}, m_w, m_h);
 	// level 0 was made for the comparison (m_probe): it becomes this picture's
 	std::swap(p.luma[0], m_probe);
-	for (int l = 1; l < LEVELS; l++)
+	for (int l = 1; l < 1; l++) // the pyramid of the motion search that was here before PS5SX2's
 	{
 		Bind d{};
 		d.tex[0] = p.luma[l - 1].view, d.luma = p.luma[l].view;
@@ -310,6 +314,47 @@ void FrameGen::Motion(VkCommandBuffer cmd)
 	Run(cmd, DISPLAY, d, still, m_display.w, m_display.h);
 	Barrier(cmd);
 	m_motion = true, m_done = -1.0f;
+}
+
+bool FrameGen::Between(VkCommandBuffer cmd, bool follows)
+{
+	if (m_failed)
+		return false;
+	if (!m_maker)
+	{
+		std::string error;
+		m_maker = std::make_unique<ps5::framegen::interpolator>();
+		if (!m_maker->create(m_gpu, m_device, m_w, m_h, error, VK_FORMAT_R8G8B8A8_UNORM))
+		{
+			std::fprintf(stderr, "[framegen] could not start at %ux%u: %s\n", m_w, m_h, error.c_str());
+			m_maker.reset(), m_failed = true;
+			return false;
+		}
+		// as PS5SX2 does above 2560x1440: the finest step of the search is most of its cost
+		m_maker->set_half_res_flow(static_cast<std::uint64_t>(m_w) * m_h > 2560u * 1440u);
+		std::fprintf(stderr, "[framegen] PS5SX2's generator (FSR 3 optical flow) at %ux%u, flow at %s\n", m_w, m_h, m_maker->half_res_flow() ? "half size" : "full size");
+		follows = false;
+	}
+	m_maker->prepare(cmd);
+	Barrier(cmd);
+	const VkImageCopy all = {{VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {0, 0, 0}, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {0, 0, 0}, {m_w, m_h, 1}};
+	const VkMemoryBarrier read = {VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr, VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT};
+	vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &read, 0, nullptr, 0, nullptr);
+	vkCmdCopyImage(cmd, m_picture[m_now].color.image, VK_IMAGE_LAYOUT_GENERAL, m_maker->frame_image(), VK_IMAGE_LAYOUT_GENERAL, 1, &all);
+	const bool made = m_maker->record(cmd, !follows);
+	m_maker->advance();
+	Barrier(cmd);
+	static std::uint32_t pictures = 0, done = 0;
+	pictures++, done += made;
+	if (pictures == 1800)
+	{
+		double mean = 0, most = 0, flow = 0;
+		std::uint32_t count = 0;
+		m_maker->take_gpu_time(mean, most, count, flow);
+		std::fprintf(stderr, "[framegen] %u of the game's pictures, %u with one between; %.2f ms of the graphics chip each (%.2f the flow), %.2f at most\n", pictures, done, mean, flow, most);
+		pictures = done = 0;
+	}
+	return made;
 }
 
 std::uint32_t FrameGen::Push(VkCommandBuffer cmd, VkImageView picture, std::uint32_t width, std::uint32_t height, bool drawn, VkImageView scene)
@@ -388,8 +433,10 @@ std::uint32_t FrameGen::Push(VkCommandBuffer cmd, VkImageView picture, std::uint
 		}
 		m_age = 0;
 		m_now ^= 1;
+		const bool follows = m_held && gap <= 4 && m_apart == (scene != VK_NULL_HANDLE);
 		Take(cmd, picture, scene);
 		Barrier(cmd);
+		m_made = Between(cmd, follows);
 		m_held = std::min(m_held + 1, 2);
 		m_motion = false, m_done = -1.0f;
 	}
@@ -416,53 +463,19 @@ void FrameGen::Generate(VkCommandBuffer cmd, std::uint32_t i, VkImageView out, V
 	const float t = Phase(i);
 	if (m_held < 2)
 		return;
-	// A 3D scene that could not be drawn again for this moment: the real picture nearest to it. (Bending the last one made whole walls melt.)
-	const bool hold = between == VK_NULL_HANDLE && m_apart;
-	if (between != VK_NULL_HANDLE || cut || hold)
-	{
-		Bind b{};
-		b.tex[0] = between != VK_NULL_HANDLE ? between : m_picture[!cut && t < 0.499f ? m_now ^ 1 : m_now].color.view, b.tex[1] = m_picture[m_now].color.view, b.tex[4] = (m_apart ? m_full : m_picture[m_now].color).view, b.color = out;
-		Constants c{};
-		c.arg[0] = m_apart, c.arg[1] = between != VK_NULL_HANDLE;
-		Barrier(cmd);
-		Run(cmd, COMPOSE, b, c, m_w, m_h);
-		return;
-	}
-	if (!m_motion)
-		Motion(cmd);
-	const Picture &cur = m_picture[m_now], &prev = m_picture[m_now ^ 1];
-	Constants c{};
-	c.t = t;
-	if (m_done != t)
-	{
-		const VkClearColorValue none = {.uint32 = {0xffffffffu, 0, 0, 0}};
-		constexpr VkImageSubresourceRange all = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-		Barrier(cmd);
-		vkCmdClearColorImage(cmd, m_near.image, VK_IMAGE_LAYOUT_GENERAL, &none, 1, &all);
-		vkCmdClearColorImage(cmd, m_front.image, VK_IMAGE_LAYOUT_GENERAL, &none, 1, &all);
-		Barrier(cmd);
-		for (int side = 0; side < 2; side++)
-		{
-			Bind b{};
-			b.tex[0] = m_smooth[side].view, b.near_ = m_near.view, b.front = m_front.view;
-			c.arg[0] = side;
-			c.in_size[0] = static_cast<float>(m_smooth[side].w), c.in_size[1] = static_cast<float>(m_smooth[side].h);
-			Run(cmd, SPLAT, b, c, m_near.w, m_near.h);
-		}
-		Barrier(cmd);
-		Bind b{};
-		b.tex[0] = prev.luma[0].view, b.tex[1] = cur.luma[0].view, b.tex[2] = m_smooth[0].view, b.tex[3] = m_smooth[1].view, b.tex[4] = m_display.view;
-		b.near_ = m_near.view, b.front = m_front.view, b.vector = m_select.view;
-		Run(cmd, SELECT, b, c, m_select.w, m_select.h);
-		Barrier(cmd);
-		Bind q{};
-		q.tex[0] = m_smooth[0].view, q.tex[1] = m_smooth[1].view, q.tex[2] = m_select.view, q.vector = m_calm.view;
-		Run(cmd, CALM, q, c, m_calm.w, m_calm.h);
-		Barrier(cmd);
-		m_done = t;
-	}
+	static_cast<void>(between), static_cast<void>(cut);
 	Bind b{};
-	b.tex[0] = prev.color.view, b.tex[1] = cur.color.view, b.tex[2] = m_select.view, b.tex[3] = m_display.view, b.tex[4] = (m_apart ? m_full : cur.color).view, b.tex[5] = m_calm.view, b.color = out;
-	c.arg[0] = m_apart;
-	Run(cmd, SYNTH, b, c, m_w, m_h);
+	const Picture& now = m_picture[m_now];
+	b.tex[0] = m_made ? m_maker->output_view() : m_picture[t < 0.499f ? m_now ^ 1 : m_now].color.view;
+	b.tex[1] = now.color.view, b.tex[4] = (m_apart ? m_full : now.color).view, b.color = out;
+	Constants c{};
+	c.arg[0] = m_apart, c.arg[2] = m_made;
+#ifdef __PROSPERO__
+	c.t = 0.55f;
+#else
+	static const char* const how = std::getenv("AB_FG_SHARP");
+	c.t = how ? static_cast<float>(std::atof(how)) : 0.55f;
+#endif
+	Barrier(cmd);
+	Run(cmd, COMPOSE, b, c, m_w, m_h);
 }

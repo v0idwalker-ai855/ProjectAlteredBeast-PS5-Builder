@@ -14,9 +14,12 @@
 #include "GS/Renderers/Vulkan/VKLoader.h"
 #endif
 
+#include "ps5sx2/ps5_framegen.h"
+
 #include <array>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -86,6 +89,12 @@ private:
 
 	int m_mode = 0;
 	bool m_half = false;
+	// The picture halfway between two of the game's, as PS5SX2 makes it (ps5sx2/ps5_framegen.h: FSR 3's optical flow and Swordpdf's
+	// interpolation), of the scene alone: the status display and the menus are put over it from the game's own picture.
+	std::unique_ptr<ps5::framegen::interpolator> m_maker;
+	bool m_made = false;     // its picture lies between the two kept
+	bool m_failed = false;   // it could not start: the game's own pictures are shown
+	bool Between(VkCommandBuffer cmd, bool follows);
 	int m_now = 0, m_held = 0;       // m_held: how many pictures are kept (0..2)
 	bool m_motion = false;           // F and B are for the two pictures kept
 	std::uint32_t m_age = 0;         // refreshes since the current picture came
