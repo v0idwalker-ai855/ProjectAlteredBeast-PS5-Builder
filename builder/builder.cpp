@@ -69,9 +69,12 @@ static const char *const kCombos[] = {"l3+r3", "l1+r1+l3", "l1+r1+r3", "l1+r1+se
 struct Settings {
     int pad[16] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15}, combo = 0;
     fs::path iso, out, cover, music, objects;  // objects: for tests, a folder of compiled files that are taken as they are
-    int scale = 4, language = 1, present = 0, aniso = 16, sharpen = 0, volume = 100, brightness = 50, contrast = 50, saturation = 50;
+    int preset = 1, upscaler = 2, aspect = 1;  // the presets are ui.part's kPresets; 0 none, 1 CAS, 2 FSR 1; 4:3, 16:9, 16:10, 21:9, 32:9
+    bool fill = false, film_clean = true, film_wide = true, smooth = true, output120 = true;
+    int framegen = 60;
+    int scale = 4, language = 1, present = 0, aniso = 8, sharpen = 40, volume = 100, brightness = 50, contrast = 50, saturation = 50;
     int cam_speed = 100, dead_zone = 8;
-    bool wide = true, fxaa = false, invert_v = false, invert_h = false, show = true, vibration = true;
+    bool fxaa = false, invert_v = false, invert_h = false, show = true, vibration = true;
 };
 
 // ---------------------------------------------------------------- log and progress
@@ -500,14 +503,9 @@ static fs::path build(const Settings &s) {
             write_file(work / L"vu1" / name, micro.data(), micro.size());
         }
     }
-    std::string patches, entries;
-    if (s.wide)
-        for (const auto &p : recipe::kWidescreen) {
-            char line[64];
-            std::snprintf(line, sizeof line, "1 %08X 1 %X\n", p.address, p.value);
-            patches += line;
-            elf[file_offset(elf, p.address)] = p.value;
-        }
+    std::string entries;
+    for (const auto &p : recipe::kAspect)  // the picture's proportion can be chosen while the game runs (runtime/src/system.cpp, apply_aspect)
+        for (int i = 0; i < 4; ++i) elf[file_offset(elf, p.address) + i] = (std::uint8_t)(p.value >> 8 * i);
     for (const unsigned e : recipe::kEntries) {
         char line[16];
         std::snprintf(line, sizeof line, "%x\n", e);
@@ -607,7 +605,6 @@ static fs::path build(const Settings &s) {
     write_file(partial / L"gamedata" / name, elf.data(), elf.size());
     static const char *const kLanguages[] = {"", "en", "fr", "es", "de", "it"};
     std::string launch = "{data}/" + program + "\n--disc\n{data}/disc.iso\n--window\n--fullscreen\n--no-record\n--game-dir\n{data}\n--memcard\n{user}/memcard.ps2\n--quick-dir\n{user}\n--language\n" + kLanguages[std::clamp(s.language, 1, 5)] + "\n";
-    if (s.wide) launch += "--widescreen\n--patches\n{data}/patches.txt\n", write_text(partial / L"gamedata" / L"patches.txt", patches);
     write_text(partial / L"gamedata" / L"launch.txt", launch);
     write_text(partial / L"gamedata" / L"entries.txt", entries);
     const auto n = [](int v) { return std::to_string(v); };
@@ -615,6 +612,7 @@ static fs::path build(const Settings &s) {
     for (int i = 0; i < 16; ++i) pad += std::string("AB_PAD_") + kPad[i] + "=" + kPad[s.pad[i]] + "\n";
     write_text(partial / L"userdata" / L"settings.ini", "# Altered Beast on PS5. The settings screen on the console changes these; they can be edited by hand too.\n"
         "PS2_SCALE=" + n(s.scale) + "\nAB_VSYNC=" + n(s.present) + "\nAB_FXAA=" + n(s.fxaa) + "\nAB_ANISOTROPY=" + n(s.aniso) + "\nAB_SHARPEN=" + n(s.sharpen) +
+        "\nAB_UPSCALER=" + n(s.upscaler) + "\nAB_VIDEO_CLEAN=" + n(s.film_clean) + "\nAB_VIDEO_WIDE=" + n(s.film_wide) + "\nAB_FRAMEGEN=" + n(s.framegen) + "\nAB_OUTPUT_120=" + n(s.output120) + "\nAB_SMOOTH_2D=" + n(s.smooth) + "\nAB_ASPECT=" + n(s.aspect) + "\nAB_ASPECT_FILL=" + n(s.fill) +
         "\nAB_BRIGHTNESS=" + n(s.brightness) + "\nAB_CONTRAST=" + n(s.contrast) + "\nAB_SATURATION=" + n(s.saturation) + "\nAB_VOLUME=" + n(s.volume) +
         "\nAB_CAMERA_SPEED=" + n(s.cam_speed) + "\nAB_CAMERA_INVERT_UP_DOWN=" + n(s.invert_v) + "\nAB_CAMERA_INVERT_LEFT_RIGHT=" + n(s.invert_h) +
         "\nAB_CAMERA_DEAD_ZONE=" + n(s.dead_zone) + "\nAB_VIBRATION=" + n(s.vibration) + "\nAB_SHOW_SETTINGS_AT_START=" + n(s.show) + "\nAB_MENU_LANGUAGE=auto\nAB_MENU_BUTTONS=" + kCombos[s.combo] + "\n" + pad);
@@ -631,7 +629,7 @@ static fs::path build(const Settings &s) {
 }
 
 // ---------------------------------------------------------------- the window: everything is drawn here with Direct2D, sixty times a second while it moves
-enum Page { P_files, P_cover, P_graphics, P_controls, P_camera, P_general, P_build, P_tutorial, P_count };  // the steps in their order, then the tutorial
+enum Page { P_files, P_cover, P_graphics, P_picture, P_controls, P_camera, P_general, P_build, P_tutorial, P_count };  // the steps in their order, then the tutorial
 struct Rect { float x, y, w, h; bool has(float a, float b) const { return a >= x && a < x + w && b >= y && b < y + h; } };
 struct Col { float r, g, b; };
 constexpr Col kBack{.063f, .043f, .075f}, kSide{.085f, .057f, .098f}, kCard{.135f, .095f, .145f}, kOver{.19f, .135f, .195f}, kLine{.27f, .19f, .27f}, kText{.95f, .91f, .88f},
@@ -842,7 +840,7 @@ static void start_build() {
     g_lines.clear(), g_error.clear();
     Settings s = g_set;
     static const int kAniso[] = {0, 2, 4, 8, 16};
-    s.scale = g_set.scale + 1, s.language = g_set.language + 1, s.aniso = kAniso[std::clamp(g_set.aniso, 0, 4)];
+    s.scale = g_set.scale + 1, s.language = g_set.language + 1, s.aniso = kAniso[std::clamp(g_set.aniso, 0, 4)], s.framegen = 60 * std::clamp(g_set.framegen, 0, 2);
     g_worker = std::thread([s] {
         int result = 2;
         std::wstring error;
@@ -888,6 +886,7 @@ static void icon(int which, float x, float y, Col c) {
     if (which == P_files) { stroke({x - 8, y - 6, 16, 13}, 2.5f, c, 1, 1.7f); line(x - 8, y - 2, x + 8, y - 2, c, 1.7f); }
     if (which == P_cover) { stroke({x - 8, y - 8, 16, 16}, 2.5f, c, 1, 1.7f), circle(x + 3, y - 3, 1.8f, c); line(x - 7, y + 5, x - 2, y - 1, c, 1.7f), line(x - 2, y - 1, x + 3, y + 5, c, 1.7f); }
     if (which == P_graphics) { stroke({x - 9, y - 7, 18, 12}, 2, c, 1, 1.7f); line(x - 4, y + 9, x + 4, y + 9, c, 1.7f); }
+    if (which == P_picture) { stroke({x - 10, y - 6, 20, 12}, 2, c, 1, 1.7f); line(x - 6, y, x + 6, y, c, 1.6f), line(x - 6, y, x - 3, y - 3, c, 1.6f), line(x - 6, y, x - 3, y + 3, c, 1.6f), line(x + 6, y, x + 3, y - 3, c, 1.6f), line(x + 6, y, x + 3, y + 3, c, 1.6f); }
     if (which == P_controls) { stroke({x - 10, y - 6, 20, 12}, 6, c, 1, 1.7f); line(x - 7, y, x - 2, y, c, 1.6f), line(x - 4.5f, y - 2.5f, x - 4.5f, y + 2.5f, c, 1.6f); circle(x + 3, y + 1.5f, 1.5f, c), circle(x + 6, y - 1.5f, 1.5f, c); }
     if (which == P_camera) { stroke({x - 9, y - 5, 18, 12}, 3, c, 1, 1.7f), stroke({x - 3.5f, y - 2.5f, 7, 7}, 3.5f, c, 1, 1.5f); line(x - 3, y - 8, x + 3, y - 8, c, 1.7f); }
     if (which == P_general) for (int i = -1; i < 2; ++i) line(x - 8, y + i * 6, x + 8, y + i * 6, c, 1.7f), circle(x + (i == 0 ? 4.f : -4.f), y + i * 6, 3, c);
@@ -945,7 +944,7 @@ static void sidebar() {
     moon(mx(50, 0), 56, 24, 1);
     words(L"PROJECT", at(88, 34, 140, 18), 11, kSoft, 0, true);
     words(L"Altered Beast", at(88, 50, 142, 26), 18, kGold, 0, true);
-    static const int names[] = {T_b_files, T_b_cover_short, T_graphics, T_controls, T_camera, T_general, T_b_build, T_b_tutorial};
+    static const int names[] = {T_b_files, T_b_cover_short, T_graphics, T_picture, T_controls, T_camera, T_general, T_b_build, T_b_tutorial};
     const float mark = ease(1, (float)g_page, 16);
     fill(at(14, 118 + mark * 52, kSideW - 28, 44), 11, kGold, .16f);
     fill(at(14, 128 + mark * 52, 4, 24), 2, kGold);
@@ -1092,17 +1091,53 @@ static void page_cover(float x, float w) {
     if (button(tr(T_defaults), at(x + w - 133, 526, 133, 46), false, !g_set.music.empty(), 13)) g_set.music.clear();
     steps(x, w);
 }
+struct Preset { int scale, upscaler, sharpen, aniso; bool fxaa, film_clean; };  // ps5/menu_ps5.cpp has the same; here as places in the lists
+static constexpr Preset kPresets[] = {{2, 2, 50, 2, false, true}, {3, 2, 40, 3, false, true}, {5, 2, 30, 4, false, true}, {7, 2, 30, 4, true, true}};
 static void page_graphics(float x, float w) {
     title(tr(T_graphics), x);
-    choice(tr(T_resolution), g_set.scale, {L"1x", L"2x", L"3x  ~1080p", L"4x", L"5x", L"6x  ~4K", L"7x", L"8x"}, x, 108, w);
-    choice(tr(T_vsync), g_set.present, {tr(T_vsync_on), tr(T_vsync_low), tr(T_vsync_off)}, x, 158, w);
-    choice(tr(T_aniso), g_set.aniso, {tr(T_off), L"2x", L"4x", L"8x", L"16x"}, x, 208, w);
-    toggle(T_b_wide, g_set.wide, x, 258, w);
-    toggle(T_fxaa, g_set.fxaa, x, 308, w);
-    slider(T_sharpen, g_set.sharpen, 0, 100, 5, L"", x, 358, w);
-    slider(T_brightness, g_set.brightness, 5, 100, 5, L"", x, 408, w);
-    slider(T_contrast, g_set.contrast, 5, 100, 5, L"", x, 458, w);
-    slider(T_saturation, g_set.saturation, 5, 100, 5, L"", x, 508, w);
+    // the preset fills the others in; when one of them is changed the preset is the player's own mix
+    static int shown = -1;
+    if (shown >= 0 && g_set.preset != shown && g_set.preset < 4) {
+        const Preset &p = kPresets[g_set.preset];
+        g_set.scale = p.scale, g_set.upscaler = p.upscaler, g_set.sharpen = p.sharpen, g_set.aniso = p.aniso, g_set.fxaa = p.fxaa, g_set.film_clean = p.film_clean;
+    }
+    g_set.preset = 4;
+    for (int i = 0; i < 4; ++i) {
+        const Preset &p = kPresets[i];
+        if (g_set.scale == p.scale && g_set.upscaler == p.upscaler && g_set.sharpen == p.sharpen && g_set.aniso == p.aniso && g_set.fxaa == p.fxaa && g_set.film_clean == p.film_clean) g_set.preset = i;
+    }
+    shown = g_set.preset;
+    choice(tr(T_preset), g_set.preset, {tr(T_p_performance), tr(T_p_balanced), tr(T_p_quality), tr(T_p_ultra), tr(T_p_custom)}, x, 108, w);
+    float y = 114;  // the preset, then nine rows
+    choice(tr(T_resolution), g_set.scale, {L"1x", L"2x", L"3x  ~1080p", L"4x", L"5x", L"6x  ~4K", L"7x", L"8x"}, x, y += 45, w);
+    choice(tr(T_upscaler), g_set.upscaler, {tr(T_off), L"CAS", L"FSR 1"}, x, y += 45, w);
+    slider(T_sharpen, g_set.sharpen, 0, 100, 5, L"", x, y += 45, w);
+    choice(tr(T_aniso), g_set.aniso, {tr(T_off), L"2x", L"4x", L"8x", L"16x"}, x, y += 45, w);
+    toggle(T_fxaa, g_set.fxaa, x, y += 45, w);
+    toggle(T_film_clean, g_set.film_clean, x, y += 45, w);
+    choice(tr(T_framegen), g_set.framegen, {tr(T_off), L"60 fps", L"120 fps"}, x, y += 45, w);
+    toggle(T_output120, g_set.output120, x, y += 45, w);
+    choice(tr(T_vsync), g_set.present, {tr(T_vsync_on), tr(T_vsync_low), tr(T_vsync_off)}, x, y += 45, w);
+    steps(x, w);
+}
+static void page_picture(float x, float w) {
+    title(tr(T_picture), x);
+    choice(tr(T_aspect), g_set.aspect, {L"4:3", L"16:9", L"16:10", L"21:9", L"32:9"}, x, 108, w);
+    toggle(T_aspect_fill, g_set.fill, x, 156, w);
+    toggle(T_film_wide, g_set.film_wide, x, 204, w);
+    toggle(T_smooth_2d, g_set.smooth, x, 252, w);
+    slider(T_brightness, g_set.brightness, 5, 100, 5, L"", x, 300, w);
+    slider(T_contrast, g_set.contrast, 5, 100, 5, L"", x, 348, w);
+    slider(T_saturation, g_set.saturation, 5, 100, 5, L"", x, 396, w);
+    // the picture on the screen it is for: bars, or the whole of a wider one
+    static constexpr float kAspects[] = {4.f / 3, 16.f / 9, 1.6f, 64.f / 27, 32.f / 9};
+    const float shape = ease(2, kAspects[g_set.aspect], 9), screen = ease(3, g_set.fill ? kAspects[g_set.aspect] : 16.f / 9, 9);
+    const float sh = 96, sw = sh * screen, pw = shape > screen ? sw : sh * shape, ph = shape > screen ? sw / shape : sh;
+    const float cx = mx(x + w / 2, 0), cy = 502, k = std::min(1.f, (w - 40) / sw);
+    stroke({cx - sw * k / 2 - 5, cy - sh * k / 2 - 5, sw * k + 10, sh * k + 10}, 8, kLine, 1, 2);
+    fill({cx - pw * k / 2, cy - ph * k / 2, pw * k, ph * k}, 3, kGold, .16f);
+    moon(cx, cy, 22 * k, 1);
+    if (g_set.fill) words(tr(T_fill_note), at(x, 566, w, 20), 13, kSoft, 1);
     steps(x, w);
 }
 static std::wstring pad_name(int i) {
@@ -1289,6 +1324,7 @@ static void frame() {
     if (now == P_files) page_files(x, w);
     if (now == P_cover) page_cover(x, w);
     if (now == P_graphics) page_graphics(x, w);
+    if (now == P_picture) page_picture(x, w);
     if (now == P_controls) page_controls(x, w);
     if (now == P_camera) page_camera(x, w);
     if (now == P_general) page_general(x, w);
@@ -1420,7 +1456,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
         g_console = true, g_lang = 0;
         Settings s;
         s.iso = argv[2], s.out = argv[3];
-        for (int i = 4; i < argc; ++i) if (!std::wcscmp(argv[i], L"--no-widescreen")) s.wide = false; else if (!std::wcscmp(argv[i], L"--objects") && i + 1 < argc) s.objects = argv[i + 1]; else if (!std::wcscmp(argv[i], L"--cover") && i + 1 < argc) s.cover = argv[i + 1]; else if (!std::wcscmp(argv[i], L"--music") && i + 1 < argc) s.music = argv[i + 1];
+        for (int i = 4; i < argc; ++i) if (!std::wcscmp(argv[i], L"--no-widescreen")) s.aspect = 0; else if (!std::wcscmp(argv[i], L"--objects") && i + 1 < argc) s.objects = argv[i + 1]; else if (!std::wcscmp(argv[i], L"--cover") && i + 1 < argc) s.cover = argv[i + 1]; else if (!std::wcscmp(argv[i], L"--music") && i + 1 < argc) s.music = argv[i + 1];
         try { build(s); return 0; }
         catch (const Fail &f) { say(L"ERROR: " + f.text); }
         catch (const std::exception &e) { say(L"ERROR: " + wide(e.what())); }
@@ -1437,7 +1473,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
     find_cover(kit().parent_path());
     find_cover(g_set.iso.parent_path());
     // in the window the lists' places are kept, not the values
-    g_set.scale = 3, g_set.aniso = 4, g_set.language = 0;
+    g_set.scale = 3, g_set.aniso = 3, g_set.framegen = 1, g_set.language = 0;
     static const wchar_t *const game[] = {L"en", L"fr", L"es", L"de", L"it"};
     wchar_t locale[LOCALE_NAME_MAX_LENGTH] = {};
     GetUserDefaultLocaleName(locale, LOCALE_NAME_MAX_LENGTH);

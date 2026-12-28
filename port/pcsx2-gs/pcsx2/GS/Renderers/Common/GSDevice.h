@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <atomic>
 #include "common/HashCombine.h"
 #include "common/WindowInfo.h"
 #include "GS/GS.h"
@@ -1483,6 +1484,7 @@ protected:
 	GSTexture* m_target_tmp = nullptr;
 	GSTexture* m_current = nullptr;
 	GSTexture* m_cas = nullptr;
+	GSTexture* m_fsr[3] = {}; // the film in its own size, the picture in the screen's, sharpened
 	GSTexture* m_colclip_rt = nullptr; ///< Temp hw colclip texture
 	GSTexture* m_ds_as_rt = nullptr; ///< Depth as color
 
@@ -1500,6 +1502,9 @@ protected:
 
 	/// Applies CAS and writes to the destination texture, which should be a shader writeable texture.
 	virtual bool DoCAS(GSTexture* sTex, GSTexture* dTex, bool sharpen_only, const std::array<u32, NUM_CAS_CONSTANTS>& constants) = 0;
+
+	/// One of fsr.glsl's three steps: 0 EASU, 1 RCAS, 2 a film's clean-up, 3 made smaller.
+	virtual bool DoFSR(GSTexture* sTex, GSTexture* dTex, int mode, const std::array<u32, NUM_CAS_CONSTANTS>& constants) { return false; }
 
 	/// Perform texture operations for ImGui
 	void UpdateImGuiTextures();
@@ -1706,6 +1711,13 @@ public:
 	void ShadeBoost();
 	void Resize(int width, int height);
 
+	/// The picture at the screen's resolution (AB_SETTINGS). False when there is nothing to do: the caller goes on as before.
+	/// Frame generation (Vulkan/FrameGen.h, g_frame_generation). Once per refresh, with the merged picture: how many pictures to present now.
+	virtual u32 FrameGenPush(GSTexture* tex, bool drawn) { return 1; }
+	/// The picture to present as number `index` of this refresh: `tex` itself or one made between the last two.
+	virtual GSTexture* FrameGenPicture(GSTexture* tex, u32 index) { return tex; }
+	bool Upscale(GSTexture*& tex, GSVector4i& src_rect, GSVector4& src_uv, GSVector4& draw_rect, const GSVector2i& native);
+
 	void CAS(GSTexture*& tex, GSVector4i& src_rect, GSVector4& src_uv, const GSVector4& draw_rect, bool sharpen_only);
 
 	bool ResizeRenderTarget(GSTexture** t, int w, int h, bool preserve_contents, bool recycle);
@@ -1732,3 +1744,5 @@ template <>
 struct std::hash<GSHWDrawConfig::PSSelector> : public GSHWDrawConfig::PSSelectorHash {};
 
 extern std::unique_ptr<GSDevice> g_gs_device;
+extern std::atomic<bool> g_frame_generation_reset; // the pictures it holds are not the ones before the next
+extern int g_frame_generation; // 0 = as the game draws, 60, 120

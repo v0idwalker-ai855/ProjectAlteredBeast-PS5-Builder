@@ -190,9 +190,9 @@ namespace Vulkan
 		void SetPipelineLayout(VkPipelineLayout layout);
 
 		void SetSpecializationBool(u32 index, bool value);
+		void SetSpecializationValue(u32 index, u32 value);
 
 	private:
-		void SetSpecializationValue(u32 index, u32 value);
 
 		VkComputePipelineCreateInfo m_ci;
 

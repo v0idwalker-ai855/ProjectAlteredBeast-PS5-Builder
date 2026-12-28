@@ -1,6 +1,9 @@
 // SPDX-FileCopyrightText: 2002-2026 PCSX2 Dev Team
 // SPDX-License-Identifier: GPL-3.0+
 
+#ifdef AB_SETTINGS
+#include "gs/pcsx2/ab.hpp"
+#endif
 #include "GS/Renderers/Common/GSDevice.h"
 #include "GS/GSGL.h"
 #include "GS/GS.h"
@@ -238,6 +241,8 @@ static const char* TextureLabelString(TextureLabel label)
 #endif
 
 std::unique_ptr<GSDevice> g_gs_device;
+int g_frame_generation = 0;
+std::atomic<bool> g_frame_generation_reset{false};
 
 GSDevice::GSDevice()
 {
@@ -949,6 +954,8 @@ void GSDevice::ClearCurrent()
 	m_mad = nullptr;
 	m_target_tmp = nullptr;
 	m_cas = nullptr;
+	for (GSTexture*& t : m_fsr)
+		delete t, t = nullptr;
 }
 
 void GSDevice::Merge(GSTexture* sTex[3], GSVector4* sRect, GSVector4* dRect, const GSVector2i& fs, const GSRegPMODE& PMODE, const GSRegEXTBUF& EXTBUF, u32 c)
@@ -1214,6 +1221,66 @@ void GSDevice::CAS(GSTexture*& tex, GSVector4i& src_rect, GSVector4& src_uv, con
 	src_rect = GSVector4i(0, 0, dst_width, dst_height);
 	src_uv = GSVector4(0.0f, 0.0f, 1.0f, 1.0f);
 }
+
+#ifdef AB_SETTINGS
+bool GSDevice::Upscale(GSTexture*& tex, GSVector4i& src_rect, GSVector4& src_uv, GSVector4& draw_rect, const GSVector2i& native)
+{
+	const ps2::gs::pcsx2::AbPicture& set = ps2::gs::pcsx2::ab_picture();
+	// whole pixels: the last step to the screen must not blur what was made for it
+	const float x = std::floor(draw_rect.x + 0.5f), y = std::floor(draw_rect.y + 0.5f);
+	const int width = std::max(1, static_cast<int>(draw_rect.z - draw_rect.x + 0.5f)), height = std::max(1, static_cast<int>(draw_rect.w - draw_rect.y + 0.5f));
+	draw_rect = GSVector4(x, y, x + width, y + height);
+	const bool film = set.film_clean && ps2::gs::pcsx2::ab_film() && native.x > 0 && native.y > 0;
+	if ((set.upscaler != 2 && !film) || !m_features.cas_sharpening)
+		return false;
+
+	GSTexture* now = tex;
+	GSVector4i rect = src_rect;
+	const auto step = [&](int mode, int w, int h, float sharp, float grain, float range) {
+		GSTexture*& out = m_fsr[mode == 2 ? 0 : mode == 1 ? 2 : 1];
+		if (!out || out->GetWidth() != w || out->GetHeight() != h)
+		{
+			delete out;
+			out = CreateSurface(GSTexture::ShaderWriteTexture, w, h, 1, GSTexture::Format::Color);
+			if (!out)
+				return false;
+		}
+		const float fx = static_cast<float>(rect.width()) / w, fy = static_cast<float>(rect.height()) / h;
+		const float scale[4] = {fx, fy, 0.5f * fx - 0.5f, 0.5f * fy - 0.5f}, amount[4] = {sharp, grain, range, 0.0f};
+		const s32 source[4] = {rect.x, rect.y, rect.z - 1, rect.w - 1};
+		std::array<u32, NUM_CAS_CONSTANTS> constants;
+		std::memcpy(&constants[0], scale, 16);
+		std::memcpy(&constants[4], source, 16);
+		std::memcpy(&constants[8], amount, 16);
+		if (!DoFSR(now, out, mode, constants))
+			return false;
+		now = out;
+		rect = GSVector4i(0, 0, w, h);
+		return true;
+	};
+	if (film && native.x <= rect.width() && native.y <= rect.height() && !step(2, native.x, native.y, 0.0f, 0.0f, 0.08f))
+		return false;
+	const bool larger = rect.width() < width || rect.height() < height;
+	const bool much_more = rect.width() > width * 3 || rect.height() > height * 3;
+	const bool much = rect.width() > width * 3 / 2 || rect.height() > height * 3 / 2;
+	if (!larger && !much_more && (rect.width() != width || rect.height() != height))
+	{
+		if (!step(3, width, height, 0.0f, 0.0f, 0.0f))
+			return false;
+	}
+	else if (larger && !much && !step(0, width, height, 0.0f, film ? 1.5f / 255.0f : 0.0f, 0.0f))
+		return false;
+	// A film gets half of it: more would bring back what the clean-up took away.
+	if (set.sharpen && !step(1, rect.width(), rect.height(), std::exp2(-2.0f * (1.0f - set.sharpen * 0.01f)) * (film ? 0.5f : 1.0f), 0.0f, 0.0f))
+		return false;
+	if (now == tex)
+		return false;
+	tex = now;
+	src_rect = rect;
+	src_uv = GSVector4(0.0f, 0.0f, 1.0f, 1.0f);
+	return true;
+}
+#endif
 
 bool GSHWDrawConfig::BlendState::IsEffective(ColorMaskSelector colormask) const
 {

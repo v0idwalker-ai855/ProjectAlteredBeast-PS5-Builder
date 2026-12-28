@@ -1,6 +1,9 @@
 // SPDX-FileCopyrightText: 2002-2026 PCSX2 Dev Team
 // SPDX-License-Identifier: GPL-3.0+
 
+#ifdef AB_SETTINGS
+#include "gs/pcsx2/ab.hpp"
+#endif
 #include "ImGui/FullscreenUI.h"
 #include "ImGui/ImGuiManager.h"
 #include "GS/Renderers/Common/GSRenderer.h"
@@ -346,6 +349,10 @@ static GSVector4 CalculateDrawDstRect(s32 window_width, s32 window_height, const
 		targetAr = 10.0f / 7.0f;
 	}
 
+#ifdef AB_SETTINGS
+	targetAr = ps2::gs::pcsx2::ab_target_aspect(clientAr);
+#endif
+
 	const float crop_adjust = (static_cast<float>(src_rect.width()) / static_cast<float>(src_size.x)) /
 		(static_cast<float>(src_rect.height()) / static_cast<float>(src_size.y));
 
@@ -685,7 +692,14 @@ void GSRenderer::VSync(u32 field, bool registers_written, bool idle_frame)
 		// Little bit ugly, but we can't do CAS inside the render pass.
 		GSVector4i src_rect;
 		GSVector4 src_uv, draw_rect;
-		GSTexture* current = g_gs_device->GetCurrent();
+		GSTexture* const whole = g_gs_device->GetCurrent();
+		// A game that copies its pictures into the shown buffer says when a new one is there. Others (films too): whenever something was drawn.
+		static u32 since_copy = 1000;
+		since_copy = fb_sprite_frame ? 0 : since_copy + 1;
+		const u32 pictures = (whole && !blank_frame) ? g_gs_device->FrameGenPush(whole, since_copy < 8 ? fb_sprite_frame : !idle_frame) : 1;
+		for (u32 picture = 0; picture < pictures; picture++)
+		{
+		GSTexture* current = (whole && !blank_frame) ? g_gs_device->FrameGenPicture(whole, picture) : whole;
 		if (current && !blank_frame)
 		{
 			src_rect = CalculateDrawSrcRect(current, m_real_size);
@@ -695,6 +709,11 @@ void GSRenderer::VSync(u32 field, bool registers_written, bool idle_frame)
 				GetVideoMode() == GSVideoMode::SDTV_480P);
 			s_last_draw_rect = draw_rect;
 
+#ifdef AB_SETTINGS
+			if (g_gs_device->Upscale(current, src_rect, src_uv, draw_rect, PCRTCDisplays.GetResolution()))
+				;
+			else
+#endif
 			if (GSConfig.CASMode != GSCASMode::Disabled)
 			{
 				static bool cas_log_once = false;
@@ -733,6 +752,7 @@ void GSRenderer::VSync(u32 field, bool registers_written, bool idle_frame)
 			GPUPipelineStatistics gpu_stats = g_gs_device->GetAndResetAccumulatedGPUPipelineStatistics();
 			PerformanceMetrics::OnGPUPresent(gpu_time, gpu_stats.vs_invocations, gpu_stats.ps_invocations);
 		}
+		} // each picture of this refresh
 
 		PerformanceMetrics::Update(registers_written, fb_sprite_frame, false);
 	}
@@ -986,18 +1006,25 @@ void GSRenderer::StopGSDump()
 
 void GSRenderer::PresentCurrentFrame()
 {
-	if (BeginPresentFrame(false))
+	GSTexture* current = g_gs_device->GetCurrent();
+	GSVector4i src_rect;
+	GSVector4 src_uv, draw_rect;
+	if (current)
 	{
-		GSTexture* current = g_gs_device->GetCurrent();
-		if (current)
-		{
-			const GSVector4i src_rect(CalculateDrawSrcRect(current, m_real_size));
-			const GSVector4 src_uv(GSVector4(src_rect) / GSVector4(current->GetSize()).xyxy());
-			const GSVector4 draw_rect(CalculateDrawDstRect(g_gs_device->GetWindowWidth(), g_gs_device->GetWindowHeight(),
+			src_rect = CalculateDrawSrcRect(current, m_real_size);
+			src_uv = GSVector4(src_rect) / GSVector4(current->GetSize()).xyxy();
+			draw_rect = GSVector4(CalculateDrawDstRect(g_gs_device->GetWindowWidth(), g_gs_device->GetWindowHeight(),
 				src_rect, current->GetSize(), s_display_alignment, g_gs_device->UsesLowerLeftOrigin(),
 				GetVideoMode() == GSVideoMode::SDTV_480P));
 			s_last_draw_rect = draw_rect;
-
+#ifdef AB_SETTINGS
+			g_gs_device->Upscale(current, src_rect, src_uv, draw_rect, PCRTCDisplays.GetResolution());
+#endif
+	}
+	if (BeginPresentFrame(false))
+	{
+		if (current)
+		{
 			const u64 current_time = Common::Timer::GetCurrentValue();
 			const float shader_time = static_cast<float>(Common::Timer::ConvertValueToSeconds(current_time - m_shader_time_start));
 

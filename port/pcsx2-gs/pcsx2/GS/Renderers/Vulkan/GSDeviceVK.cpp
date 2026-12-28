@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: 2002-2026 PCSX2 Dev Team
 // SPDX-License-Identifier: GPL-3.0+
 
+#include <atomic>
+#include <chrono>
 #include "GS/GS.h"
 #include "GS/GSGL.h"
 #include "GS/GSPerfMon.h"
@@ -1183,10 +1185,17 @@ void GSDeviceVK::ScanForCommandBufferCompletion()
 	}
 }
 
+// For the log (host/window.cpp): how often the drawing thread stood still for the graphics chip, for how long, and how often because the
+// game wanted a drawn picture back in its memory.
+std::atomic<std::uint64_t> g_ab_gpu_waits{0}, g_ab_gpu_wait_ns{0}, g_ab_readbacks{0};
+
 void GSDeviceVK::WaitForCommandBufferCompletion(u32 index)
 {
 	// Wait for this command buffer to be completed.
+	const auto wait_start = std::chrono::steady_clock::now();
 	const VkResult res = vkWaitForFences(m_device, 1, &m_frame_resources[index].fence, VK_TRUE, UINT64_MAX);
+	g_ab_gpu_waits.fetch_add(1, std::memory_order_relaxed);
+	g_ab_gpu_wait_ns.fetch_add(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - wait_start).count(), std::memory_order_relaxed);
 	if (res != VK_SUCCESS)
 	{
 		LOG_VULKAN_ERROR(res, "vkWaitForFences failed: ");
@@ -4765,8 +4774,38 @@ void GSDeviceVK::RenderBlankFrame()
 	ActivateCommandBuffer((m_current_frame + 1) % NUM_COMMAND_BUFFERS);
 }
 
+bool GSDeviceVK::DoFSR(GSTexture* sTex, GSTexture* dTex, int mode, const std::array<u32, NUM_CAS_CONSTANTS>& constants)
+{
+	static bool failed = false;
+	if (!m_fsr_pipelines[mode] && !failed)
+	{
+		const std::optional<std::string> source = ReadShaderSource("shaders/vulkan/fsr.glsl");
+		VkShaderModule mod = source.has_value() ? g_vulkan_shader_cache->GetComputeShader(source->c_str()) : VK_NULL_HANDLE;
+		if (mod != VK_NULL_HANDLE)
+		{
+			Vulkan::ComputePipelineBuilder cpb;
+			cpb.SetPipelineLayout(m_cas_pipeline_layout);
+			cpb.SetShader(mod, "main");
+			cpb.SetSpecializationValue(0, static_cast<u32>(mode));
+			m_fsr_pipelines[mode] = cpb.Create(m_device, g_vulkan_shader_cache->GetPipelineCache(true), false);
+			vkDestroyShaderModule(m_device, mod, nullptr);
+		}
+		if (!m_fsr_pipelines[mode])
+		{
+			failed = true;
+			std::fprintf(stderr, "[gs] the upscaler's shader could not be made: the picture is enlarged without it\n");
+		}
+	}
+	return m_fsr_pipelines[mode] && RunCompute(sTex, dTex, m_fsr_pipelines[mode], constants);
+}
+
 bool GSDeviceVK::DoCAS(
 	GSTexture* sTex, GSTexture* dTex, bool sharpen_only, const std::array<u32, NUM_CAS_CONSTANTS>& constants)
+{
+	return RunCompute(sTex, dTex, m_cas_pipelines[static_cast<u8>(sharpen_only)], constants);
+}
+
+bool GSDeviceVK::RunCompute(GSTexture* sTex, GSTexture* dTex, VkPipeline pipeline, const std::array<u32, NUM_CAS_CONSTANTS>& constants)
 {
 	g_perfmon.Put(GSPerfMon::TextureCopies, 1);
 
@@ -4792,7 +4831,7 @@ bool GSDeviceVK::DoCAS(
 
 	vkCmdPushConstants(cmdbuf, m_cas_pipeline_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, NUM_CAS_CONSTANTS * sizeof(u32),
 		constants.data());
-	vkCmdBindPipeline(cmdbuf, VK_PIPELINE_BIND_POINT_COMPUTE, m_cas_pipelines[static_cast<u8>(sharpen_only)]);
+	vkCmdBindPipeline(cmdbuf, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
 	vkCmdDispatch(cmdbuf, dispatchX, dispatchY, 1);
 
 	dTexVK->TransitionToLayout(GSTextureVK::Layout::ShaderReadOnly);
@@ -4801,8 +4840,63 @@ bool GSDeviceVK::DoCAS(
 	return true;
 }
 
+u32 GSDeviceVK::FrameGenPush(GSTexture* tex, bool drawn)
+{
+	m_frame_gen.SetMode(g_frame_generation);
+	if (g_frame_generation_reset.exchange(false))
+		m_frame_gen.Reset();
+	if (!m_frame_gen.Mode())
+		return 1;
+	EndRenderPass();
+	if (!m_frame_gen.Ready())
+	{
+		const std::optional<std::string> source = ReadShaderSource("shaders/vulkan/framegen.glsl");
+		if (!source.has_value() || !m_frame_gen.Init(m_physical_device, m_device, *source,
+			[](const std::string& s) { return g_vulkan_shader_cache->GetComputeShader(s.c_str()); }))
+		{
+			Console.Error("Frame generation could not start: off.");
+			g_frame_generation = 0;
+			return 1;
+		}
+		m_frame_gen.SetMode(g_frame_generation);
+	}
+	GSTextureVK* const vk = static_cast<GSTextureVK*>(tex);
+	vk->TransitionToLayout(GetCurrentCommandBuffer(), GSTextureVK::Layout::ShaderReadOnly);
+	const u32 pictures = m_frame_gen.Push(GetCurrentCommandBuffer(), vk->GetView(), tex->GetWidth(), tex->GetHeight(), drawn);
+	if (pictures)
+		return pictures;
+	Console.Error("Frame generation has no memory: off.");
+	g_frame_generation = 0;
+	return 1;
+}
+
+GSTexture* GSDeviceVK::FrameGenPicture(GSTexture* tex, u32 index)
+{
+	if (!m_frame_gen.Mode() || !m_frame_gen.Wants(index))
+		return tex;
+	if (!m_frame_gen_out || m_frame_gen_out->GetSize() != tex->GetSize())
+	{
+		delete m_frame_gen_out;
+		m_frame_gen_out = CreateSurface(GSTexture::ShaderWriteTexture, tex->GetWidth(), tex->GetHeight(), 1, GSTexture::Format::Color);
+		if (!m_frame_gen_out)
+			return tex;
+	}
+	EndRenderPass();
+	VkCommandBuffer cmd = GetCurrentCommandBuffer();
+	GSTextureVK* const out = static_cast<GSTextureVK*>(m_frame_gen_out);
+	out->TransitionToLayout(cmd, GSTextureVK::Layout::ComputeReadWriteImage);
+	m_frame_gen.Generate(cmd, index, out->GetView());
+	out->SetState(GSTexture::State::Dirty);
+	out->TransitionToLayout(cmd, GSTextureVK::Layout::ShaderReadOnly);
+	return out;
+}
+
 void GSDeviceVK::DestroyResources()
 {
+	m_frame_gen.Destroy();
+	delete m_frame_gen_out;
+	m_frame_gen_out = nullptr;
+
 	if (m_tfx_ubo_descriptor_set != VK_NULL_HANDLE)
 		FreePersistentDescriptorSet(m_tfx_ubo_descriptor_set);
 
@@ -4855,6 +4949,12 @@ void GSDeviceVK::DestroyResources()
 	if (m_shadeboost_pipeline != VK_NULL_HANDLE)
 		vkDestroyPipeline(m_device, m_shadeboost_pipeline, nullptr);
 
+	for (VkPipeline& it : m_fsr_pipelines)
+	{
+		if (it != VK_NULL_HANDLE)
+			vkDestroyPipeline(m_device, it, nullptr);
+		it = VK_NULL_HANDLE;
+	}
 	for (VkPipeline it : m_cas_pipelines)
 	{
 		if (it != VK_NULL_HANDLE)
@@ -5326,6 +5426,7 @@ void GSDeviceVK::ExecuteCommandBufferAndRestartPresent(bool wait_for_completion,
 
 void GSDeviceVK::ExecuteCommandBufferForReadback()
 {
+	g_ab_readbacks.fetch_add(1, std::memory_order_relaxed);
 	ExecuteCommandBuffer(true);
 	if (m_spinning_supported && GSConfig.HWSpinGPUForReadbacks)
 	{

@@ -1,5 +1,9 @@
 // Part of ps2-native-recomp, GPL-3.0-or-later.
 // Connects PCSX2's graphics part to our drawing thread (gs/backend.hpp). Every call here comes on that thread.
+#ifdef AB_SETTINGS
+#include "gs/pcsx2/ab.hpp"
+#include "ps2/pace.hpp"
+#endif
 #include "gs/backend.hpp"
 #include "gs/gs.hpp"
 #include "gs/pcsx2/game_list.hpp"
@@ -523,12 +527,24 @@ void open_chip_clock();
 
 #ifdef AB_SETTINGS
 // What the title's settings screen says (ps5/menu_ps5.cpp); host/window.cpp hands it over before the start and at each change.
-static struct { int fxaa = 0, aniso = 16, sharpen = 0, brightness = 50, contrast = 50, saturation = 50; } g_ab;
+static AbPicture g_ab;
+#ifdef __PROSPERO__
+extern "C" std::uint32_t simpsons_radv_videoout_refresh_millihertz(void); // RADV's part for the console's display
+#endif
+static bool display_is_fast()
+{
+#ifdef __PROSPERO__
+	return simpsons_radv_videoout_refresh_millihertz() > 100000;
+#else
+	return std::getenv("AB_TEST_120") != nullptr;
+#endif
+}
 static void ab_options(Pcsx2Config::GSOptions& o)
 {
 	o.FXAA = g_ab.fxaa != 0;
+	o.TextureFiltering = g_ab.smooth ? BiFiltering::Forced : BiFiltering::PS2;
 	o.MaxAnisotropy = static_cast<u8>(g_ab.aniso);
-	o.CASMode = g_ab.sharpen ? GSCASMode::SharpenOnly : GSCASMode::Disabled;
+	o.CASMode = g_ab.upscaler == 1 ? GSCASMode::SharpenAndResize : g_ab.sharpen ? GSCASMode::SharpenOnly : GSCASMode::Disabled;
 	o.CAS_Sharpness = static_cast<u8>(g_ab.sharpen);
 	o.ShadeBoost_Brightness = static_cast<u8>(g_ab.brightness);
 	o.ShadeBoost_Contrast = static_cast<u8>(g_ab.contrast);
@@ -832,9 +848,31 @@ std::uint32_t set_scale(std::uint32_t scale)
 
 #ifdef AB_SETTINGS
 } // namespace
-void ab_graphics(int fxaa, int aniso, int sharpen, int brightness, int contrast, int saturation, int vsync, bool live)
+const AbPicture& ab_picture() { return g_ab; }
+
+void ab_forget_pictures() { g_frame_generation_reset = true; }
+
+bool ab_film() { return pace::film_active.load(std::memory_order_relaxed); }
+
+float ab_target_aspect(float window)
 {
-	g_ab = {fxaa, aniso, sharpen, brightness, contrast, saturation};
+	// Here because it is asked for every picture: the display's rate is known only after the first ones. 120 pictures need a display that
+	// shows as many. Set when it changes, so that a generator that switched itself off stays off.
+	static int set = -1;
+	if (const int want = g_ab.framegen >= 120 && display_is_fast() ? 120 : g_ab.framegen ? 60 : 0; want != set)
+		set = g_frame_generation = want;
+	const float chosen = kAbAspects[std::clamp(g_ab.aspect, 0, 4)], seen = ab_seen_aspect();
+	float shape = seen > 0 && std::fabs(seen - chosen) > 0.01f ? seen : chosen; // what the game's camera really draws: a new choice begins with its next scene
+	if (ab_film())
+		shape = g_ab.film_wide ? std::min(shape, 16.f / 9) : 4.f / 3;
+	return g_ab.fill ? shape * window / chosen : shape;
+}
+
+void ab_graphics(const AbPicture& picture, bool live)
+{
+	g_ab = picture;
+	const int vsync = picture.vsync;
+	ab_set_aspect(kAbAspects[std::clamp(g_ab.aspect, 0, 4)]);
 	if (!live || dead() || !g_gs_device)
 		return;
 	ab_options(g_plain);
@@ -970,6 +1008,9 @@ void walk_state(Blob& b, State& s, u8* memory, Extra& x)
 
 void load(const State& state, const std::uint8_t* memory, const Extras& extras)
 {
+#ifdef AB_SETTINGS
+	ab_forget_pictures();
+#endif
 	State s = state;
 	Extra x;
 	// PRMODE's bits count while PRMODECONT.AC is 0; the renderer keeps the mix of both in one register

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Makes the C++ of Altered Beast from the player's own disc. Nothing of the game is in this repository.
 
-prepare_game.py <disc.iso or SLES_530.24> <work folder> <eerecomp> <vurecomp> [--widescreen]
+prepare_game.py <disc.iso or SLES_530.24> <work folder> <eerecomp> <vurecomp>
 Writes <work>/gen (C++), <work>/SLES_530.24 (the program, patched when asked) and <work>/patches.txt.
 recipe.json holds addresses only: where the translator should start, and where in the player's program the vector-unit code lies.
 """
@@ -62,10 +62,8 @@ def main():
         for start in image['starts']:
             (work / 'vu1' / ('%016X_%04X.bin' % (i * 65536 + start, start))).write_bytes(micro)
     program = bytearray(elf)
-    if '--widescreen' in sys.argv:
-        for address, _, value in recipe['widescreen']:
-            struct.pack_into('B', program, file_offset(elf, address), value)
-        (work / 'patches.txt').write_text(''.join('%d %08X %d %X\n' % (1, a, s, v) for a, s, v in recipe['widescreen']))
+    for address, value in recipe['aspect']:  # the picture's proportion can be chosen while the game runs (runtime/src/system.cpp, apply_aspect)
+        struct.pack_into('<I', program, file_offset(elf, address), value)
     (work / name).write_bytes(program)
     (work / 'entries.txt').write_text(''.join('%x\n' % e for e in recipe['entries']))
     subprocess.run([ee, str(work / name), '--entries', str(work / 'entries.txt'), '--out', str(work / 'gen')], check=True)

@@ -124,11 +124,11 @@ if(WIN32)
         GS/Renderers/DX12/D3D12StreamBuffer.cpp GS/Renderers/DX12/GSDevice12.cpp GS/Renderers/DX12/GSTexture12.cpp)
 endif()
 if(PS2_GS_PCSX2_VULKAN)
-    foreach(name cas.glsl convert.glsl imgui.glsl interlace.glsl merge.glsl present.glsl shadeboost.glsl tfx.glsl)
+    foreach(name cas.glsl fsr.glsl framegen.glsl convert.glsl imgui.glsl interlace.glsl merge.glsl present.glsl shadeboost.glsl tfx.glsl)
         list(APPEND GSP_SHADERS shaders/vulkan/${name})
     endforeach()
     list(APPEND GSP_SOURCES
-        GS/Renderers/Vulkan/GSDeviceVK.cpp GS/Renderers/Vulkan/GSTextureVK.cpp GS/Renderers/Vulkan/VKBuilders.cpp GS/Renderers/Vulkan/VKLoader.cpp
+        GS/Renderers/Vulkan/FrameGen.cpp GS/Renderers/Vulkan/GSDeviceVK.cpp GS/Renderers/Vulkan/GSTextureVK.cpp GS/Renderers/Vulkan/VKBuilders.cpp GS/Renderers/Vulkan/VKLoader.cpp
         GS/Renderers/Vulkan/VKShaderCache.cpp GS/Renderers/Vulkan/VKStreamBuffer.cpp GS/Renderers/Vulkan/VKSwapChain.cpp GS/Renderers/Vulkan/vk_mem_alloc.cpp)
 endif()
 list(TRANSFORM GSP_SOURCES PREPEND "${GSP}/pcsx2/")

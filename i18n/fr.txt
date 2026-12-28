@@ -53,7 +53,6 @@ Image du disque (.iso)
 Déposez votre .iso ici ou cliquez pour le choisir
 Dossier de destination
 Parcourir
-Écran large 16:9
 Langue du jeu
 Afficher l'écran de réglages au lancement du jeu
 CRÉER LE DOSSIER PS5
@@ -86,3 +85,19 @@ Retour
 Couverture
 Musique (facultatif)
 Musique
+Qualité
+Performances
+Équilibré
+Qualité
+Ultra
+Personnalisé
+Mise à l’échelle 4K
+Améliorer les vidéos
+Image
+Format d’image
+Remplir l’écran (ultra-large)
+Vidéos en grand écran
+Pour les écrans qui étirent l’image sur toute leur largeur.
+Lisser les menus et textes
+Génération d’images
+Sortie 120 Hz

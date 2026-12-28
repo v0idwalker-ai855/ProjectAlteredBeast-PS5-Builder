@@ -5,6 +5,7 @@
 
 #include "GS/Renderers/Common/GSDevice.h"
 #include "GS/GSVector.h"
+#include "GS/Renderers/Vulkan/FrameGen.h"
 #include "GS/Renderers/Vulkan/GSTextureVK.h"
 #include "GS/Renderers/Vulkan/VKLoader.h"
 #include "GS/Renderers/Vulkan/VKStreamBuffer.h"
@@ -30,7 +31,7 @@ class GSDeviceVK final : public GSDevice
 public:
 	enum : u32
 	{
-		NUM_COMMAND_BUFFERS = 3,
+		NUM_COMMAND_BUFFERS = 5, // as many as the display has pictures waiting, and one
 	};
 
 	struct OptionalExtensions
@@ -476,6 +477,7 @@ private:
 	VkDescriptorSetLayout m_cas_ds_layout = VK_NULL_HANDLE;
 	VkPipelineLayout m_cas_pipeline_layout = VK_NULL_HANDLE;
 	std::array<VkPipeline, NUM_CAS_PIPELINES> m_cas_pipelines = {};
+	std::array<VkPipeline, 4> m_fsr_pipelines = {}; // fsr.glsl, made at their first use
 	VkPipeline m_imgui_pipeline = VK_NULL_HANDLE;
 
 	GSHWDrawConfig::VSConstantBuffer m_vs_cb_cache;
@@ -493,8 +495,15 @@ private:
 	void DoShadeBoost(GSTexture* sTex, GSTexture* dTex, const float params[4]) final;
 	void DoFXAA(GSTexture* sTex, GSTexture* dTex) final;
 
+	bool RunCompute(GSTexture* sTex, GSTexture* dTex, VkPipeline pipeline, const std::array<u32, NUM_CAS_CONSTANTS>& constants);
+	bool DoFSR(GSTexture* sTex, GSTexture* dTex, int mode, const std::array<u32, NUM_CAS_CONSTANTS>& constants) final;
 	bool DoCAS(
 		GSTexture* sTex, GSTexture* dTex, bool sharpen_only, const std::array<u32, NUM_CAS_CONSTANTS>& constants) final;
+
+	FrameGen m_frame_gen;
+	GSTexture* m_frame_gen_out = nullptr;
+	u32 FrameGenPush(GSTexture* tex, bool drawn) final;
+	GSTexture* FrameGenPicture(GSTexture* tex, u32 index) final;
 
 	VkSampler GetSampler(GSHWDrawConfig::SamplerSelector ss);
 	void ClearSamplerCache() final;

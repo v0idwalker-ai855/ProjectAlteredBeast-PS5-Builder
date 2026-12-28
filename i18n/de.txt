@@ -53,7 +53,6 @@ Disc-Abbild (.iso)
 .iso hier ablegen oder zum Auswählen klicken
 Zielordner
 Wählen
-Breitbild 16:9
 Spielsprache
 Einstellungen beim Spielstart zeigen
 PS5-ORDNER ERSTELLEN
@@ -86,3 +85,19 @@ Zurück
 Titelbild
 Musik (optional)
 Musik
+Qualität
+Leistung
+Ausgewogen
+Qualität
+Ultra
+Eigene
+Hochskalierung auf 4K
+Videos verbessern
+Bild
+Seitenverhältnis
+Bildschirm füllen (Ultrawide)
+Videos im Breitbild
+Für Monitore, die das Bild auf ihre ganze Breite strecken.
+Menüs und Texte glätten
+Bildgenerierung
+120-Hz-Ausgabe

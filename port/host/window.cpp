@@ -5,9 +5,7 @@ extern "C" int sceSystemServiceParamGetInt(int id, int *value);
 #ifdef __PROSPERO__
 extern "C" [[noreturn]] void ab_end_title(int status);  // ps5/compat_ps5.cpp
 #endif
-namespace ps2::gs::pcsx2 {  // runtime/src/gs/pcsx2/wire.cpp
-void ab_graphics(int fxaa, int aniso, int sharpen, int brightness, int contrast, int saturation, int vsync, bool live);
-}
+#include "gs/pcsx2/ab.hpp"
 #endif
 #include "big_stack_thread.hpp"
 #include "stick_map.hpp"
@@ -76,6 +74,7 @@ void ab_graphics(int fxaa, int aniso, int sharpen, int brightness, int contrast,
 
 #include <algorithm>
 #include <atomic>
+#include <mutex>
 #include <chrono>
 #include <cmath>
 #include <filesystem>
@@ -107,6 +106,10 @@ bool backend_automatic();  // gs.cpp: PCSX2's renderer was chosen at the start b
 #include "../runtime/src/gs/gpu/overlay.hpp"  // the quick menu's panel in the WebGPU present pass
 #endif
 
+#ifdef AB_SETTINGS
+#include <mutex>
+extern "C" void ab_read_pads();  // ps5/sdl/sdl_ps5.cpp
+#endif
 namespace {
 
 enum Button : std::uint16_t {
@@ -1033,6 +1036,13 @@ std::uint32_t ab_held(SDL_GameController *pad) {
     return held;
 }
 
+ps2::gs::pcsx2::AbPicture ab_look() {
+    ps2::gs::pcsx2::AbPicture p;
+    p.fxaa = g_ab.fxaa, p.aniso = g_ab.aniso, p.sharpen = g_ab.sharpen, p.brightness = g_ab.brightness, p.contrast = g_ab.contrast, p.saturation = g_ab.saturation;
+    p.vsync = g_ab.vsync, p.upscaler = g_ab.upscaler, p.aspect = g_ab.aspect, p.fill = g_ab.fill, p.film_clean = g_ab.film_clean, p.film_wide = g_ab.film_wide, p.smooth = g_ab.smooth, p.framegen = g_ab.framegen;
+    return p;
+}
+
 void ab_load() {
     if (int number = 1; sceSystemServiceParamGetInt(1, &number) == 0) g_ab.language = ab::console_language(number);
     for (const char *name : {"AB_SETTINGS_FIRST", "AB_SETTINGS_FILE"}) {  // the builder's, then the player's own
@@ -1049,7 +1059,7 @@ void ab_load() {
     ps2::os::set_env("PS2_SCALE", std::to_string(g_ab.scale));
     static const char *const kModes[] = {"fifo", "mailbox", "immediate"};
     ps2::os::set_env("PS2_PRESENT_MODE", kModes[g_ab.vsync]);
-    ps2::gs::pcsx2::ab_graphics(g_ab.fxaa, g_ab.aniso, g_ab.sharpen, g_ab.brightness, g_ab.contrast, g_ab.saturation, g_ab.vsync, false);
+    ps2::gs::pcsx2::ab_graphics(ab_look(), false);
     g_ab_start = g_ab.show != 0;
     g_menu_hold.store(g_ab_start, std::memory_order_release);  // the game stops at its first picture and waits for the screen
 }
@@ -1086,11 +1096,12 @@ void ab_poll() {
             ps2::set_video_scale(static_cast<std::uint32_t>(g_ab.scale));
             b->set_scale(static_cast<std::uint32_t>(g_ab.scale));
         }
-        ps2::gs::pcsx2::ab_graphics(g_ab.fxaa, g_ab.aniso, g_ab.sharpen, g_ab.brightness, g_ab.contrast, g_ab.saturation, g_ab.vsync, true);
+        ps2::gs::pcsx2::ab_graphics(ab_look(), true);
         g_keys.volume = g_ab.volume;
     }
     if (g_ab_menu.wants_close()) {
         g_ab_menu.closed();
+        ps2::gs::pcsx2::ab_forget_pictures();
         for (bool &blocked : g_block_input) blocked = true;  // what is still held does not reach the game
         b->overlay(nullptr, 0, 0, 0, 0);
         b->present_again();
@@ -1108,6 +1119,8 @@ void ab_poll() {
     }
 }
 #endif
+
+std::mutex g_port_lock;  // poll_port runs on the window's thread and, with AB_SETTINGS, on the emulation's just before the game takes the pads
 
 void poll_port(int port) {
     static bool plugged[4] = {};
@@ -2304,7 +2317,10 @@ void poll() {
 #ifdef AB_SETTINGS
     ab_poll();
 #endif
-    for (int port = 0; port < ps2::pad_count(); ++port) poll_port(port);
+    {
+        const std::lock_guard<std::mutex> lock(g_port_lock);
+        for (int port = 0; port < ps2::pad_count(); ++port) poll_port(port);
+    }
     show_notice();
 #ifdef PS2_NETPLAY
     if (g_menu.is_open() && g_menu.on_lobby_page() && SDL_GetTicks() - g_lobby_last_paint >= 400) {
@@ -2541,19 +2557,33 @@ void show_speed() {
 
 // PS2_PRESENT_LOG=1: once a second, how long the emulation thread waited per frame for the window thread (post_present: the
 // window thread is two pictures behind) and for the sound (pace), and how the window thread's time was spent (docs/speed.md).
+#ifdef PS2_GS_PCSX2
+}  // namespace
+extern std::atomic<std::uint64_t> g_ab_gpu_waits, g_ab_gpu_wait_ns, g_ab_readbacks;  // GSDeviceVK.cpp
+namespace {
+#endif
 struct WaitLog {
     using Clock = std::chrono::steady_clock;
     bool on = std::getenv("PS2_PRESENT_LOG") != nullptr;
     Clock::time_point since = Clock::now();
-    double post = 0, sound = 0, seen_working = 0, seen_idle = 0;
+    double post = 0, sound = 0, seen_working = 0, seen_idle = 0, seen_cpu = 0;
+    std::uint64_t seen_interpreted = 0;
     std::atomic<double> working{0}, idle{0};  // written by the window thread, read by the emulation thread
     std::uint32_t frames = 0;
     static double ms(Clock::time_point from) { return std::chrono::duration<double, std::milli>(Clock::now() - from).count(); }
     void emulation_frame() {
+#ifdef __PROSPERO__
+        if (++frames < 600) return;  // the console's log is a file on its disk: one line in ten seconds
+#else
         if (++frames < 60) return;
+#endif
         const double seconds = std::chrono::duration<double>(Clock::now() - since).count();
-        std::fprintf(stderr, "[waits] %.1f frames/s; emulation thread per frame: waiting for the window thread %.2f ms, for the sound %.2f ms; window thread per second: rendering %.0f ms, no work %.0f ms\n",
-                     frames / seconds, post / frames, sound / frames, (working.load() - seen_working) / seconds, (idle.load() - seen_idle) / seconds);
+        std::fprintf(stderr, "[waits] %.1f frames/s; emulation thread per frame: waiting for the window thread %.2f ms, for the sound %.2f ms; window thread per second: rendering %.0f ms, no work %.0f ms; all threads %.0f ms a second; %llu vector programs interpreted; %llu waits for the graphics chip, %.0f ms a second, %llu to read a picture back\n",
+                     frames / seconds, post / frames, sound / frames, (working.load() - seen_working) / seconds, (idle.load() - seen_idle) / seconds,
+                     (process_cpu_seconds() - seen_cpu) * 1000.0 / seconds, static_cast<unsigned long long>(ps2::vu1_interpreted_calls() - seen_interpreted),
+                     static_cast<unsigned long long>(g_ab_gpu_waits.exchange(0)), static_cast<double>(g_ab_gpu_wait_ns.exchange(0)) / 1e6 / seconds, static_cast<unsigned long long>(g_ab_readbacks.exchange(0)));
+        seen_cpu = process_cpu_seconds();
+        seen_interpreted = ps2::vu1_interpreted_calls();
         since = Clock::now();
         post = sound = 0;
         seen_working = working.load();
@@ -3183,6 +3213,16 @@ int run_window(const std::function<int()> &emulate) {
             waits().emulation_frame();
         }
     };
+#ifdef AB_SETTINGS
+    // The window's thread stands in the display's queue for much of a frame, and the game took the pads over before the wait for the clock:
+    // a press was one to two frames old when the game saw it. Now the pads are read after that wait, right before the game's frame.
+    ps2::g_options.late_latch = true;
+    ps2::g_options.before_latch = [] {
+        ab_read_pads();
+        const std::lock_guard<std::mutex> lock(g_port_lock);
+        for (int port = 0; port < ps2::pad_count(); ++port) poll_port(port);
+    };
+#endif
     ps2::start_render_thread();
     if (!std::getenv("PS2_NO_VU_THREAD")) {
         ps2::start_vu_thread();
