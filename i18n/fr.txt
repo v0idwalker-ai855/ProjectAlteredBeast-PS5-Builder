@@ -1,0 +1,81 @@
+Français
+Graphismes
+Commandes
+Caméra
+Général
+LANCER LE JEU
+RETOUR AU JEU
+Résolution interne
+VSync
+Activée
+Faible latence
+Désactivée
+Lissage FXAA
+Filtre anisotrope
+Netteté
+Luminosité
+Contraste
+Saturation
+Sensibilité de la caméra
+Inverser la caméra haut/bas
+Inverser la caméra gauche/droite
+Zone morte du stick
+Vibration
+Volume
+Langue du menu
+Afficher cet écran au lancement du jeu
+Touches qui ouvrent ce menu
+Valeurs par défaut
+Oui
+Non
+Appuyez sur une touche…
+Maintenez 2 ou 3 touches ensemble…
+Prend effet au prochain lancement du jeu
+Onglet
+Choisir
+Modifier
+Fermer
+Ouvrir ce menu en jeu :
+Haut
+Bas
+Gauche
+Droite
+Croix
+Rond
+Carré
+Triangle
+Votre propre disque PS2, natif sur PS5
+Fichiers
+Réglages
+Créer
+Tutoriel
+Image du disque (.iso)
+Déposez votre .iso ici ou cliquez pour le choisir
+Dossier de destination
+Parcourir
+Écran large 16:9
+Langue du jeu
+Afficher l'écran de réglages au lancement du jeu
+CRÉER LE DOSSIER PS5
+ANNULER
+En cours…
+Votre dossier PS5 est prêt
+La création s'est arrêtée
+Ouvrir le dossier
+Choisissez d'abord votre .iso
+Choisissez d'abord le dossier de destination
+Munissez-vous de votre propre disque Altered Beast pour PS2 (Europe, SLES-53024) et copiez-le dans un fichier .iso.
+Choisissez le .iso et un dossier, réglez les options, puis appuyez sur Créer le dossier PS5.
+Sur la PS5, activez votre environnement homebrew, puis ouvrez un serveur FTP et ShadowMountPlus.
+Copiez tout le dossier PPSA91988 dans /data/homebrew/ sur la PS5 avec un logiciel FTP.
+Montez-le avec ShadowMountPlus. Le jeu apparaît sur l'écran d'accueil.
+L'écran de réglages s'ouvre d'abord. En jeu, maintenez L3 + R3 pour le rouvrir.
+Projet de fans non officiel, sans lien avec SEGA ni Sony. Aucun fichier du jeu n'est inclus : il vous faut votre propre copie.
+Vérification du disque
+Traduction du code du jeu
+Compilation pour PS5
+Liaison et signature
+Copie des fichiers
+Ce dossier contient déjà PPSA91988. Choisissez-en un autre ou déplacez-le.
+Ce disque n'est pas pris en charge. Il faut Altered Beast pour PS2, Europe (SLES-53024).
+Impossible d'écrire les fichiers. Reste-t-il assez d'espace libre ?

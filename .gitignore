@@ -1,0 +1,11 @@
+/.deps/
+/build/
+/dist/
+# never the game
+*.iso
+/*.bin
+/SLES_*
+PPSA*/
+/work/
+/gen/
+__pycache__/

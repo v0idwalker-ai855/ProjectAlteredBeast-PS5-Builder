@@ -1,0 +1,81 @@
+Deutsch
+Grafik
+Steuerung
+Kamera
+Allgemein
+SPIEL STARTEN
+ZURÜCK ZUM SPIEL
+Interne Auflösung
+VSync
+Ein
+Geringe Latenz
+Aus
+FXAA-Glättung
+Anisotroper Filter
+Schärfe
+Helligkeit
+Kontrast
+Sättigung
+Kameraempfindlichkeit
+Kamera oben/unten umkehren
+Kamera links/rechts umkehren
+Totzone des Sticks
+Vibration
+Lautstärke
+Menüsprache
+Diesen Bildschirm beim Spielstart zeigen
+Tasten, die dieses Menü öffnen
+Standardwerte
+Ein
+Aus
+Taste drücken…
+2 oder 3 Tasten zusammen halten…
+Gilt ab dem nächsten Spielstart
+Reiter
+Wählen
+Ändern
+Schließen
+Dieses Menü im Spiel öffnen:
+Oben
+Unten
+Links
+Rechts
+Kreuz
+Kreis
+Quadrat
+Dreieck
+Deine eigene PS2-Disc, nativ auf der PS5
+Dateien
+Einstellungen
+Erstellen
+Anleitung
+Disc-Abbild (.iso)
+.iso hier ablegen oder zum Auswählen klicken
+Zielordner
+Wählen
+Breitbild 16:9
+Spielsprache
+Einstellungen beim Spielstart zeigen
+PS5-ORDNER ERSTELLEN
+ABBRECHEN
+In Arbeit…
+Dein PS5-Ordner ist fertig
+Die Erstellung wurde angehalten
+Ordner öffnen
+Wähle zuerst deine .iso
+Wähle zuerst den Zielordner
+Nimm deine eigene Altered-Beast-Disc für PS2 (Europa, SLES-53024) und lies sie als .iso-Datei aus.
+Wähle die .iso und einen Zielordner, stelle alles ein und drücke PS5-Ordner erstellen.
+Starte auf der PS5 deine Homebrew-Umgebung sowie einen FTP-Server und ShadowMountPlus.
+Kopiere den ganzen Ordner PPSA91988 mit einem FTP-Programm nach /data/homebrew/ auf der PS5.
+Binde ihn mit ShadowMountPlus ein. Das Spiel erscheint auf dem Startbildschirm.
+Zuerst öffnen sich die Einstellungen. Halte im Spiel L3 + R3, um sie erneut zu öffnen.
+Inoffizielles Fanprojekt ohne Verbindung zu SEGA oder Sony. Keine Spieldateien enthalten: Du brauchst deine eigene Kopie.
+Disc wird geprüft
+Spielcode wird übersetzt
+Kompilieren für PS5
+Verknüpfen und signieren
+Dateien werden kopiert
+Dieser Ordner enthält bereits PPSA91988. Wähle einen anderen oder verschiebe ihn.
+Diese Disc wird nicht unterstützt. Nötig ist Altered Beast für PS2, Europa (SLES-53024).
+Die Dateien konnten nicht geschrieben werden. Ist genug Speicher frei?

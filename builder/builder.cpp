@@ -1,0 +1,978 @@
+// ProjectAlteredBeast-PS5-Builder: makes the PS5 title folder PPSA91988 from the player's own Altered Beast disc image.
+// GPL-3.0-or-later. Inspired by LoZazaMastro's TheSimpsonsGame-PS5-Builder. No game data is in this program.
+#ifndef UNICODE
+#define UNICODE
+#endif
+#ifndef _UNICODE
+#define _UNICODE
+#endif
+#define NOMINMAX
+#include <windows.h>
+#include <d2d1.h>
+#include <dwmapi.h>
+#include <dwrite.h>
+#include <shlobj.h>
+#include <shobjidl.h>
+#include <windowsx.h>
+#include <bcrypt.h>
+
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <cwchar>
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <mutex>
+#include <stdexcept>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "recipe.hpp"
+#include "text_data.hpp"
+
+namespace fs = std::filesystem;
+using Bytes = std::vector<std::uint8_t>;
+
+static int g_lang = 0;  // an index of kLangCodes
+static const wchar_t *tr(int key) { return kTexts[g_lang][key]; }
+struct Fail : std::runtime_error {
+    std::wstring text;
+    explicit Fail(std::wstring t) : std::runtime_error("failed"), text(std::move(t)) {}
+};
+struct Cancelled {};
+
+struct Settings {
+    fs::path iso, out, objects;  // objects: for tests, a folder of compiled files that are taken as they are
+    int scale = 4, language = 1, present = 0, aniso = 16, sharpen = 0, volume = 100, brightness = 50, contrast = 50, saturation = 50;
+    int cam_speed = 100;
+    bool wide = true, fxaa = false, invert_v = false, invert_h = false, show = true;
+};
+
+// ---------------------------------------------------------------- log and progress
+static std::mutex g_lock;
+static std::wstring g_pending;
+static FILE *g_log = nullptr;
+static std::atomic<int> g_percent{0}, g_stage{0};  // g_stage: 1 to 5, the step of build()
+static std::atomic<bool> g_cancel{false};
+static bool g_console = false;
+static std::string utf8(const std::wstring &w) {
+    std::string s(WideCharToMultiByte(CP_UTF8, 0, w.data(), (int)w.size(), nullptr, 0, nullptr, nullptr), 0);
+    WideCharToMultiByte(CP_UTF8, 0, w.data(), (int)w.size(), s.data(), (int)s.size(), nullptr, nullptr);
+    return s;
+}
+static std::wstring wide(const std::string &s) {
+    std::wstring w(MultiByteToWideChar(CP_UTF8, 0, s.data(), (int)s.size(), nullptr, 0), 0);
+    MultiByteToWideChar(CP_UTF8, 0, s.data(), (int)s.size(), w.data(), (int)w.size());
+    return w;
+}
+static void say(const std::wstring &line) {
+    std::lock_guard<std::mutex> hold(g_lock);
+    g_pending += line + L"\r\n";
+    if (g_log) std::fprintf(g_log, "%s\n", utf8(line).c_str()), std::fflush(g_log);
+    if (g_console) std::printf("%s\n", utf8(line).c_str()), std::fflush(stdout);
+}
+static void check() { if (g_cancel) throw Cancelled{}; }
+
+// ---------------------------------------------------------------- files
+static Bytes read_file(const fs::path &p) {
+    std::ifstream f(p, std::ios::binary);
+    if (!f) throw Fail(std::wstring(L"Cannot read ") + p.wstring());
+    return Bytes(std::istreambuf_iterator<char>(f), {});
+}
+static void write_file(const fs::path &p, const void *data, std::size_t size) {
+    std::ofstream f(p, std::ios::binary);
+    f.write(static_cast<const char *>(data), (std::streamsize)size);
+    if (!f) throw Fail(std::wstring(L"Cannot write ") + p.wstring());
+}
+static void write_text(const fs::path &p, const std::string &s) { write_file(p, s.data(), s.size()); }
+static std::uint32_t le32(const std::uint8_t *p) { return p[0] | p[1] << 8 | p[2] << 16 | (std::uint32_t)p[3] << 24; }
+
+static std::string sha256(const Bytes &data) {
+    BCRYPT_ALG_HANDLE alg = nullptr;
+    BCRYPT_HASH_HANDLE hash = nullptr;
+    std::uint8_t out[32] = {};
+    if (BCryptOpenAlgorithmProvider(&alg, BCRYPT_SHA256_ALGORITHM, nullptr, 0) || BCryptCreateHash(alg, &hash, nullptr, 0, nullptr, 0, 0) ||
+        BCryptHashData(hash, const_cast<PUCHAR>(data.data()), (ULONG)data.size(), 0) || BCryptFinishHash(hash, out, 32, 0)) throw Fail(L"SHA-256");
+    BCryptDestroyHash(hash);
+    BCryptCloseAlgorithmProvider(alg, 0);
+    char text[65];
+    for (int i = 0; i < 32; ++i) std::snprintf(text + i * 2, 3, "%02x", out[i]);
+    return text;
+}
+
+// a file of the disc's top folder (ISO 9660)
+static Bytes from_iso(const fs::path &iso, const std::string &wanted) {
+    std::ifstream f(iso, std::ios::binary);
+    std::uint8_t pvd[2048];
+    if (!f.seekg(16 * 2048) || !f.read((char *)pvd, 2048) || std::memcmp(pvd + 1, "CD001", 5))
+        throw Fail(tr(T_b_wrong_disc));
+    Bytes table(std::min<std::uint32_t>(le32(pvd + 166), 1u << 20));
+    f.seekg((std::streamoff)le32(pvd + 158) * 2048);
+    f.read((char *)table.data(), (std::streamsize)table.size());
+    for (std::size_t at = 0; at + 34 < table.size();) {
+        const unsigned n = table[at];
+        if (!n) { at = (at / 2048 + 1) * 2048; continue; }
+        if (at + n > table.size()) break;
+        std::string name((char *)&table[at + 33], std::min<unsigned>(table[at + 32], n - 33));
+        name = name.substr(0, name.find(';'));
+        if (name == wanted) {
+            Bytes data(std::min<std::uint32_t>(le32(&table[at + 10]), 64u << 20));
+            f.clear();
+            f.seekg((std::streamoff)le32(&table[at + 2]) * 2048);
+            f.read((char *)data.data(), (std::streamsize)data.size());
+            if (!f) throw Fail(L"The disc image is incomplete.");
+            return data;
+        }
+        at += n;
+    }
+    throw Fail(tr(T_b_wrong_disc));
+}
+static std::size_t file_offset(const Bytes &elf, std::uint32_t address) {
+    const std::uint32_t at = le32(&elf[28]);
+    for (unsigned i = 0; i < elf[44]; ++i) {
+        const std::uint8_t *h = &elf[at + i * 32];
+        if (le32(h) == 1 && address >= le32(h + 8) && address < le32(h + 8) + le32(h + 16)) return le32(h + 4) + address - le32(h + 8);
+    }
+    throw Fail(L"patch address");
+}
+
+// ---------------------------------------------------------------- programs
+static fs::path kit() {
+    wchar_t p[32768];
+    GetModuleFileNameW(nullptr, p, 32768);
+    return fs::path(p).parent_path() / L"toolchain";
+}
+static HANDLE g_job = nullptr;  // ends the compilers when the builder is closed or cancelled
+// Runs a program in the folder `where`, returns its exit code; its output goes into `out`.
+static DWORD run(const std::wstring &command, const fs::path &where, std::string &out) {
+    SECURITY_ATTRIBUTES sa{sizeof sa, nullptr, TRUE};
+    HANDLE rd, wr;
+    if (!CreatePipe(&rd, &wr, &sa, 1 << 16)) throw Fail(L"CreatePipe");
+    SetHandleInformation(rd, HANDLE_FLAG_INHERIT, 0);
+    HANDLE nul = CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa, OPEN_EXISTING, 0, nullptr);
+    // only these two handles are inherited: another compiler started at the same moment must not keep this pipe open
+    STARTUPINFOEXW si{};
+    SIZE_T size = 0;
+    InitializeProcThreadAttributeList(nullptr, 1, 0, &size);
+    Bytes list(size);
+    si.lpAttributeList = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(list.data());
+    InitializeProcThreadAttributeList(si.lpAttributeList, 1, 0, &size);
+    HANDLE inherit[2] = {wr, nul};
+    UpdateProcThreadAttribute(si.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, inherit, sizeof inherit, nullptr, nullptr);
+    si.StartupInfo.cb = sizeof si;
+    si.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+    si.StartupInfo.hStdInput = nul;
+    si.StartupInfo.hStdOutput = si.StartupInfo.hStdError = wr;
+    PROCESS_INFORMATION pi{};
+    std::wstring cmd = command;
+    const BOOL ok = CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW | CREATE_SUSPENDED | BELOW_NORMAL_PRIORITY_CLASS | EXTENDED_STARTUPINFO_PRESENT,
+                                   nullptr, where.c_str(), &si.StartupInfo, &pi);
+    CloseHandle(wr);
+    CloseHandle(nul);
+    DeleteProcThreadAttributeList(si.lpAttributeList);
+    if (!ok) { CloseHandle(rd); throw Fail(std::wstring(L"Could not start: ") + command.substr(0, 200)); }
+    if (g_job) AssignProcessToJobObject(g_job, pi.hProcess);
+    ResumeThread(pi.hThread);
+    char buffer[4096];
+    for (DWORD n; ReadFile(rd, buffer, sizeof buffer, &n, nullptr) && n;) out.append(buffer, n);
+    WaitForSingleObject(pi.hProcess, INFINITE);
+    DWORD code = 1;
+    GetExitCodeProcess(pi.hProcess, &code);
+    CloseHandle(rd), CloseHandle(pi.hThread), CloseHandle(pi.hProcess);
+    return code;
+}
+static std::wstring q(const fs::path &p) { return L"\"" + p.wstring() + L"\""; }
+static void must(const std::wstring &what, const std::wstring &command, const fs::path &where) {
+    check();
+    std::string out;
+    const DWORD code = run(command, where, out);
+    check();
+    if (code) {
+        say(wide(out.size() > 6000 ? out.substr(out.size() - 6000) : out));
+        throw Fail(what + L" failed (code " + std::to_wstring(code) + L").");
+    }
+}
+
+// ---------------------------------------------------------------- the build
+static void copy_with_progress(const fs::path &from, const fs::path &to, int first, int last) {
+    struct State { int first, last; } state{first, last};
+    const auto step = [](LARGE_INTEGER total, LARGE_INTEGER done, LARGE_INTEGER, LARGE_INTEGER, DWORD, DWORD, HANDLE, HANDLE, void *p) -> DWORD {
+        const State *s = static_cast<State *>(p);
+        if (total.QuadPart) g_percent = s->first + (int)((s->last - s->first) * done.QuadPart / total.QuadPart);
+        return g_cancel ? PROGRESS_CANCEL : PROGRESS_CONTINUE;
+    };
+    if (!CopyFileExW(from.c_str(), to.c_str(), step, &state, nullptr, 0)) {
+        check();
+        throw Fail(tr(T_b_no_space));
+    }
+}
+
+static void copy_tree(const fs::path &from, const fs::path &to) {
+    std::error_code error;
+    fs::create_directories(to, error);
+    for (const auto &e : fs::directory_iterator(from))
+        if (e.is_directory()) copy_tree(e.path(), to / e.path().filename());
+        else if (!CopyFileW(e.path().c_str(), (to / e.path().filename()).c_str(), FALSE)) throw Fail(tr(T_b_no_space));
+}
+
+static fs::path build(const Settings &s) {
+    const fs::path tools = kit(), title = s.out / L"PPSA91988", partial = s.out / L"PPSA91988.partial", work = s.out / L"PPSA91988.work";
+    if (!fs::exists(tools / L"clang.rsp")) throw Fail(L"The \"toolchain\" folder is missing beside the program. Extract the whole ZIP.");
+    if (fs::exists(title)) throw Fail(tr(T_b_exists));
+    struct Cleanup {
+        fs::path a, b;
+        ~Cleanup() { std::error_code e; fs::remove_all(a, e); fs::remove_all(b, e); }
+    } cleanup{partial, work};
+    std::error_code error;
+    fs::remove_all(partial, error), fs::remove_all(work, error);
+
+    g_stage = 1;
+    say(L"1/6  Checking the disc…");
+    g_percent = 1;
+    const std::string program = recipe::kProgram;
+    Bytes elf = from_iso(s.iso, program);
+    if (sha256(elf) != recipe::kSha256)
+        throw Fail(tr(T_b_wrong_disc));
+    fs::create_directories(work / L"gen"), fs::create_directories(work / L"vu1"), fs::create_directories(work / L"vu0"), fs::create_directories(work / L"obj");
+
+    g_stage = 2;
+    say(L"2/6  Translating the game's code to C++…");
+    g_percent = 3;
+    for (unsigned i = 0; i < std::size(recipe::kImages); ++i) {
+        Bytes micro(16384);
+        for (const auto &c : recipe::kImages[i])
+            if (c.size) std::copy_n(elf.begin() + c.from, c.size, micro.begin() + c.to);
+        for (const unsigned start : recipe::kStarts) {
+            wchar_t name[64];
+            swprintf(name, 64, L"%016X_%04X.bin", i * 65536 + start, start);
+            write_file(work / L"vu1" / name, micro.data(), micro.size());
+        }
+    }
+    std::string patches, entries;
+    if (s.wide)
+        for (const auto &p : recipe::kWidescreen) {
+            char line[64];
+            std::snprintf(line, sizeof line, "1 %08X 1 %X\n", p.address, p.value);
+            patches += line;
+            elf[file_offset(elf, p.address)] = p.value;
+        }
+    for (const unsigned e : recipe::kEntries) {
+        char line[16];
+        std::snprintf(line, sizeof line, "%x\n", e);
+        entries += line;
+    }
+    const fs::path name = wide(program);
+    write_file(work / name, elf.data(), elf.size());
+    write_text(work / L"entries.txt", entries);
+    must(L"eerecomp", q(tools / L"eerecomp.exe") + L" " + name.wstring() + L" --entries entries.txt --out gen", work);
+    must(L"vurecomp", q(tools / L"vurecomp.exe") + L" vu1 gen --vu0-dir vu0 --elf " + name.wstring(), work);
+
+    std::vector<std::pair<std::uintmax_t, fs::path>> units;
+    for (const auto &e : fs::directory_iterator(work / L"gen"))
+        if (e.path().extension() == L".cpp") units.push_back({e.file_size(), e.path().stem()});
+    std::sort(units.rbegin(), units.rend());  // the large ones first
+    const unsigned cores = std::max(1u, std::thread::hardware_concurrency());
+    MEMORYSTATUSEX memory{sizeof memory};
+    GlobalMemoryStatusEx(&memory);
+    const unsigned jobs = std::clamp<unsigned>(std::min<unsigned long long>(cores, memory.ullTotalPhys / (600ull << 20)), 1, 64);
+    g_stage = 3;
+    say(std::wstring(L"3/6  Compiling for the PS5: ") + std::to_wstring(units.size()) + L" files, " + std::to_wstring(jobs) + L" at a time. This is the longest part…");
+    std::atomic<std::size_t> next{0}, done{0};
+    std::atomic<bool> bad{false};
+    std::wstring why;
+    std::vector<std::thread> workers;
+    for (unsigned t = 0; t < jobs; ++t)
+        workers.emplace_back([&] {
+            for (std::size_t i; !bad && !g_cancel && (i = next++) < units.size();) {
+                const std::wstring n = units[i].second.wstring();
+                std::string out;
+                try {
+                    if (!s.objects.empty() && fs::exists(s.objects / (n + L".o"))) {
+                        CopyFileW((s.objects / (n + L".o")).c_str(), (work / L"obj" / (n + L".o")).c_str(), FALSE);
+                        ++done;
+                        continue;
+                    }
+                    // the compiler runs in the toolchain folder: the paths in clang.rsp are relative to it
+                    if (run(q(tools / L"bin" / L"clang++.exe") + L" @clang.rsp -I" + q(work / L"gen") + L" -c " + q(work / L"gen" / (n + L".cpp")) + L" -o " + q(work / L"obj" / (n + L".o")), tools, out) != 0 && !g_cancel) {
+                        std::lock_guard<std::mutex> hold(g_lock);
+                        if (!bad.exchange(true)) why = n + L":\r\n" + wide(out.substr(0, 3000));
+                    }
+                } catch (const Fail &f) {
+                    std::lock_guard<std::mutex> hold(g_lock);
+                    if (!bad.exchange(true)) why = f.text;
+                }
+                g_percent = 5 + (int)(70 * ++done / units.size());
+            }
+        });
+    for (std::thread &t : workers) t.join();
+    check();
+    if (bad) { say(why); throw Fail(L"A file could not be compiled. The log says which."); }
+
+    g_stage = 4;
+    say(L"4/6  Linking and signing eboot.bin…");
+    g_percent = 76;
+    std::string objects;
+    for (const auto &u : units) objects += "\"" + utf8((work / L"obj" / (u.second.wstring() + L".o")).generic_wstring()) + "\"\n";
+    write_text(work / L"objects.rsp", objects);
+    must(L"ld.lld", q(tools / L"bin" / L"ld.lld.exe") + L" @link.rsp @" + q(work / L"objects.rsp") + L" @link-end.rsp -o " + q(work / L"ab.elf"), tools);
+    g_percent = 84;
+    // the converter only takes paths in plain letters, so it works inside the work folder with short names
+    copy_tree(tools / L"stubs", work / L"stubs"), copy_tree(tools / L"agc", work / L"agc");
+    must(L"ps5-native-tool", q(tools / L"ps5-native-tool.exe") + L" link --in ab.elf --out eboot.elf --stub-dir stubs --stub agc/libSceAgc.so --stub agc/libSceAgcDriver.so"
+         L" --module-sdk 0x02000009 --companion-sdk 0x08050001 --file-name eboot.elf", work);
+    must(L"ps5-native-tool", q(tools / L"ps5-native-tool.exe") + L" self --sign --in eboot.elf --out eboot.bin --magic 0x1D3D154F", work);
+    fs::create_directories(partial / L"gamedata");
+    for (const wchar_t *f : {L"userdata", L"cache", L"logs"}) fs::create_directories(partial / f);
+    fs::rename(work / L"eboot.bin", partial / L"eboot.bin");
+
+    g_stage = 5;
+    say(L"5/6  Copying the title's files and the disc image…");
+    copy_tree(tools / L"title", partial);
+    write_file(partial / L"gamedata" / name, elf.data(), elf.size());
+    static const char *const kLanguages[] = {"", "en", "fr", "es", "de", "it"};
+    std::string launch = "{data}/" + program + "\n--disc\n{data}/disc.iso\n--window\n--fullscreen\n--no-record\n--game-dir\n{data}\n--memcard\n{user}/memcard.ps2\n--quick-dir\n{user}\n--language\n" + kLanguages[std::clamp(s.language, 1, 5)] + "\n";
+    if (s.wide) launch += "--widescreen\n--patches\n{data}/patches.txt\n", write_text(partial / L"gamedata" / L"patches.txt", patches);
+    write_text(partial / L"gamedata" / L"launch.txt", launch);
+    write_text(partial / L"gamedata" / L"entries.txt", entries);
+    const auto n = [](int v) { return std::to_string(v); };
+    write_text(partial / L"userdata" / L"settings.ini", "# Altered Beast on PS5. The settings screen on the console changes these; they can be edited by hand too.\n"
+        "PS2_SCALE=" + n(s.scale) + "\nAB_VSYNC=" + n(s.present) + "\nAB_FXAA=" + n(s.fxaa) + "\nAB_ANISOTROPY=" + n(s.aniso) + "\nAB_SHARPEN=" + n(s.sharpen) +
+        "\nAB_BRIGHTNESS=" + n(s.brightness) + "\nAB_CONTRAST=" + n(s.contrast) + "\nAB_SATURATION=" + n(s.saturation) + "\nAB_VOLUME=" + n(s.volume) +
+        "\nAB_CAMERA_SPEED=" + n(s.cam_speed) + "\nAB_CAMERA_INVERT_UP_DOWN=" + n(s.invert_v) + "\nAB_CAMERA_INVERT_LEFT_RIGHT=" + n(s.invert_h) +
+        "\nAB_SHOW_SETTINGS_AT_START=" + n(s.show) + "\nAB_MENU_LANGUAGE=auto\nAB_MENU_BUTTONS=l3+r3\n");
+    copy_with_progress(s.iso, partial / L"gamedata" / L"disc.iso", 86, 98);
+
+    say(L"6/6  Verifying…");
+    if (fs::file_size(partial / L"gamedata" / L"disc.iso") != fs::file_size(s.iso) || fs::file_size(partial / L"eboot.bin") < (20u << 20)) throw Fail(L"The folder is incomplete.");
+    check();
+    fs::rename(partial, title);
+    g_percent = 100;
+    say(std::wstring(L"Done: ") + title.wstring());
+    say(L"Copy the folder to /data/homebrew/PPSA91988 on the PS5 and mount it with ShadowMountPlus.");
+    return title;
+}
+
+// ---------------------------------------------------------------- the window: everything is drawn here with Direct2D, sixty times a second while it moves
+enum Page { P_files, P_settings, P_build, P_tutorial, P_count };
+struct Rect { float x, y, w, h; bool has(float a, float b) const { return a >= x && a < x + w && b >= y && b < y + h; } };
+struct Col { float r, g, b; };
+constexpr Col kBack{.063f, .043f, .075f}, kSide{.085f, .057f, .098f}, kCard{.135f, .095f, .145f}, kOver{.19f, .135f, .195f}, kLine{.27f, .19f, .27f}, kText{.95f, .91f, .88f},
+    kSoft{.68f, .61f, .65f}, kGold{1.f, .73f, .40f}, kDark{.10f, .05f, .07f}, kRed{.98f, .42f, .36f}, kGreen{.55f, .85f, .52f};
+static Col mix(Col a, Col b, float t) { return {a.r + (b.r - a.r) * t, a.g + (b.g - a.g) * t, a.b + (b.b - a.b) * t}; }
+constexpr float kW = 1080, kH = 720, kSideW = 236;
+
+static HWND g_main;
+static ID2D1Factory *g_d2d;
+static IDWriteFactory *g_dw;
+static ID2D1HwndRenderTarget *g_rt;
+static ID2D1SolidColorBrush *g_brush;
+static float g_dpi = 1;
+static Settings g_set;
+static Page g_page = P_files;
+static float g_page_in = 1;  // 0 to 1: the page slides in
+static int g_page_step = 1;
+static double g_now = 0;
+static float g_dt = 0;
+static float g_mx = -1, g_my = -1;
+static bool g_down = false, g_click = false, g_release = false, g_hot = false, g_moving = true;
+static int g_drag = 0, g_focus = 0, g_next = 0, g_key = 0;
+static bool g_enter = false;
+static int g_open_list = 0;  // the drop-down that is open
+static std::thread g_worker;
+static std::atomic<bool> g_busy{false};
+static std::atomic<int> g_result{0};  // 1 ready, 2 stopped
+static std::wstring g_error, g_note;
+static double g_note_until = 0, g_began = 0;
+static fs::path g_made;
+static std::vector<std::wstring> g_lines;
+static float g_shown = 0;  // the percent as it is drawn
+
+template <class I> static void drop(I *&p) { if (p) p->Release(), p = nullptr; }
+static D2D1_COLOR_F color(Col c, float a = 1) { return D2D1_COLOR_F{c.r, c.g, c.b, a}; }
+static void fill(Rect r, float radius, Col c, float a = 1) {
+    g_brush->SetColor(color(c, a));
+    const D2D1_ROUNDED_RECT rr{{r.x, r.y, r.x + r.w, r.y + r.h}, radius, radius};
+    g_rt->FillRoundedRectangle(&rr, g_brush);
+}
+static void stroke(Rect r, float radius, Col c, float a = 1, float width = 1.5f) {
+    g_brush->SetColor(color(c, a));
+    const D2D1_ROUNDED_RECT rr{{r.x, r.y, r.x + r.w, r.y + r.h}, radius, radius};
+    g_rt->DrawRoundedRectangle(&rr, g_brush, width);
+}
+static void circle(float x, float y, float r, Col c, float a = 1) {
+    g_brush->SetColor(color(c, a));
+    const D2D1_ELLIPSE e{{x, y}, r, r};
+    g_rt->FillEllipse(&e, g_brush);
+}
+static void line(float x0, float y0, float x1, float y1, Col c, float width = 2, float a = 1) {
+    g_brush->SetColor(color(c, a));
+    g_rt->DrawLine({x0, y0}, {x1, y1}, g_brush, width);
+}
+// align: 0 the reading side, 1 middle, 2 the other side. Text always stays in its box; a long one gets smaller first, then wraps when `wrap`.
+static float words(const std::wstring &s, Rect r, float size, Col c, int align = 0, bool bold = false, bool wrap = false, float a = 1, bool middle = false) {
+    IDWriteTextFormat *f = nullptr;
+    IDWriteTextLayout *l = nullptr;
+    const bool rtl = kLangRtl[g_lang];
+    if (FAILED(g_dw->CreateTextFormat(L"Segoe UI", nullptr, bold ? DWRITE_FONT_WEIGHT_SEMI_BOLD : DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size, kLangCodes[g_lang], &f))) return 0;
+    f->SetWordWrapping(wrap ? DWRITE_WORD_WRAPPING_WRAP : DWRITE_WORD_WRAPPING_NO_WRAP);
+    f->SetReadingDirection(rtl ? DWRITE_READING_DIRECTION_RIGHT_TO_LEFT : DWRITE_READING_DIRECTION_LEFT_TO_RIGHT);
+    f->SetTextAlignment(align == 0 ? DWRITE_TEXT_ALIGNMENT_LEADING : align == 1 ? DWRITE_TEXT_ALIGNMENT_CENTER : DWRITE_TEXT_ALIGNMENT_TRAILING);
+    f->SetParagraphAlignment(wrap && !middle ? DWRITE_PARAGRAPH_ALIGNMENT_NEAR : DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+    float height = 0;
+    if (SUCCEEDED(g_dw->CreateTextLayout(s.c_str(), (UINT32)s.size(), f, r.w, r.h, &l))) {
+        DWRITE_TEXT_METRICS m{};
+        l->GetMetrics(&m);
+        if (!wrap && m.widthIncludingTrailingWhitespace > r.w && size > 9) {
+            l->SetFontSize(std::max(9.f, size * r.w / m.widthIncludingTrailingWhitespace * .985f), {0, (UINT32)s.size()});
+            l->GetMetrics(&m);
+        }
+        height = m.height;
+        g_brush->SetColor(color(c, a));
+        g_rt->DrawTextLayout({r.x, r.y}, l, g_brush, D2D1_DRAW_TEXT_OPTIONS_CLIP);
+        l->Release();
+    }
+    f->Release();
+    return height;
+}
+
+// a value that follows its goal softly, kept by a number of its own
+static float ease(int id, float to, float speed = 14) {
+    static std::vector<std::pair<int, float>> all;
+    for (auto &v : all)
+        if (v.first == id) {
+            const float d = to - v.second;
+            if (std::fabs(d) < .002f) v.second = to;
+            else v.second += d * (1 - std::exp(-speed * g_dt)), g_moving = true;
+            return v.second;
+        }
+    all.push_back({id, to});
+    return to;
+}
+struct Act { bool click, hover, focus; float hot; };
+// Something that can be pressed: with the mouse, or with Tab and Enter
+static Act press(Rect r, bool usable = true) {
+    const int id = ++g_next;
+    const bool list = g_open_list && g_open_list < 100000;
+    const bool over = usable && !list && r.has(g_mx, g_my);
+    if (over) g_hot = true;
+    const bool focus = usable && g_focus == id;
+    if (focus) stroke({r.x - 3, r.y - 3, r.w + 6, r.h + 6}, 13, kGold, .8f, 1.5f);
+    return {(over && g_click) || (focus && g_enter), over, focus, ease(1000 + id + g_page * 1000, over ? 1.f : 0.f)};
+}
+static float mx(float x, float w) { return kLangRtl[g_lang] ? kW - x - w : x; }  // Arabic and Urdu: the whole window is mirrored
+static Rect at(float x, float y, float w, float h) { return {mx(x, w), y, w, h}; }
+
+static void toggle(int label, bool &v, float x, float y, float w) {
+    const Rect r = at(x, y, w, 40);
+    const Act a = press(r);
+    if (a.click) v = !v;
+    const float k = ease(5000 + g_next, v ? 1.f : 0.f, 18);
+    fill(r, 10, mix(kCard, kOver, a.hot));
+    words(tr(label), at(x + 14, y, w - 84, 40), 14, kText);
+    const Rect s = at(x + w - 58, y + 9, 44, 22);
+    fill(s, 11, mix(kLine, kGold, k));
+    const float from = kLangRtl[g_lang] ? 1 - k : k;
+    circle(s.x + 11 + 22 * from, s.y + 11, 8, mix(kSoft, kDark, k));
+}
+static void slider(int label, int &v, int low, int high, int step, const wchar_t *unit, float x, float y, float w) {
+    const Rect r = at(x, y, w, 40);
+    const Act a = press(r);
+    const int id = g_next;
+    const Rect b = at(x + w * .47f, y + 18, w * .53f - 66, 4);
+    if (a.hover && g_click && g_mx >= b.x - 10 && g_mx <= b.x + b.w + 10) g_drag = id;
+    if (g_drag == id) {
+        float t = std::clamp((g_mx - b.x) / b.w, 0.f, 1.f);
+        if (kLangRtl[g_lang]) t = 1 - t;
+        v = low + (int)std::lround(t * (high - low) / step) * step;
+    }
+    if (a.focus && g_key) v = std::clamp(v + g_key * step, low, high);
+    const float k = ease(5000 + id, (float)(v - low) / (high - low), 26), from = kLangRtl[g_lang] ? 1 - k : k;
+    fill(r, 10, mix(kCard, kOver, a.hot));
+    words(tr(label), at(x + 14, y, w * .47f - 26, 40), 14, kText);
+    fill(b, 2, kLine);
+    fill(kLangRtl[g_lang] ? Rect{b.x + b.w * from, b.y, b.w * (1 - from), b.h} : Rect{b.x, b.y, b.w * k, b.h}, 2, kGold);
+    circle(b.x + b.w * from, b.y + 2, 6 + 2 * a.hot, mix(kGold, kText, a.hot));
+    words(std::to_wstring(v) + unit, at(x + w - 56, y, 44, 40), 13, kGold, 2, true);
+}
+struct List { int id = 0; Rect r{}; std::vector<std::wstring> items; int *value = nullptr; } g_list;  // drawn last, over everything
+static void choice(const std::wstring &label, int &v, std::vector<std::wstring> items, float x, float y, float w) {
+    const Rect r = at(x, y, w, 40);
+    const bool was = g_open_list == g_next + 1 + g_page * 200;
+    const Act a = press(r);
+    const int id = g_next + g_page * 200;
+    if (a.click && !was) g_open_list = id, g_click = false, g_enter = false;
+    if (a.focus && g_key) v = std::clamp(v + g_key, 0, (int)items.size() - 1);
+    fill(r, 10, mix(kCard, kOver, was ? 1 : a.hot));
+    words(label, at(x + 14, y, w * .5f - 14, 40), 14, kText);
+    words(items[std::clamp(v, 0, (int)items.size() - 1)], at(x + w * .5f, y, w * .5f - 34, 40), 14, kGold, 2, true);
+    const Rect c = at(x + w - 26, y + 18, 10, 6);
+    line(c.x, c.y, c.x + 5, c.y + 5, kSoft, 1.6f), line(c.x + 5, c.y + 5, c.x + 10, c.y, kSoft, 1.6f);
+    if (g_open_list == id) g_list = {id, r, std::move(items), &v};
+}
+static bool button(const std::wstring &s, Rect r, bool strong, bool usable = true, float size = 15) {
+    const Act a = press(r, usable);
+    const float grow = strong ? 2 * a.hot : 0;
+    const Rect b{r.x - grow, r.y - grow / 2, r.w + 2 * grow, r.h + grow};
+    if (strong && usable) fill({b.x - 5, b.y - 4, b.w + 10, b.h + 10}, b.h / 2 + 5, kGold, .10f + .10f * a.hot + .05f * (float)std::sin(g_now * 3));
+    fill(b, strong ? b.h / 2 : 10, strong ? mix(kGold, kText, .25f * a.hot) : mix(kCard, kOver, a.hot), usable ? 1 : .35f);
+    words(s, {b.x + 14, b.y, b.w - 28, b.h}, size, strong ? kDark : kText, 1, true, false, usable ? 1 : .5f);
+    return a.click;
+}
+static void note(const std::wstring &s) { g_note = s, g_note_until = g_now + 4; }
+static void go(Page p) {
+    if (p == g_page) return;
+    g_page_step = p > g_page ? 1 : -1, g_page = p, g_page_in = 0, g_open_list = 0, g_focus = 0;
+}
+static fs::path pick(bool folder) {
+    IFileDialog *d = nullptr;
+    fs::path out;
+    if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&d)))) return out;
+    if (folder) d->SetOptions(FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM);
+    else {
+        const COMDLG_FILTERSPEC types[] = {{L"PS2 (*.iso)", L"*.iso"}};
+        d->SetFileTypes(1, types);
+    }
+    IShellItem *item = nullptr;
+    PWSTR path = nullptr;
+    if (SUCCEEDED(d->Show(g_main)) && SUCCEEDED(d->GetResult(&item)) && SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &path))) out = path;
+    if (path) CoTaskMemFree(path);
+    if (item) item->Release();
+    d->Release();
+    return out;
+}
+static bool iso_ok() { std::error_code e; return !g_set.iso.empty() && fs::is_regular_file(g_set.iso, e); }
+static bool out_ok() { std::error_code e; return !g_set.out.empty() && fs::is_directory(g_set.out, e); }
+static void start_build() {
+    if (g_busy) return;
+    if (!iso_ok()) { note(tr(T_b_need_iso)); go(P_files); return; }
+    if (!out_ok()) { note(tr(T_b_need_out)); go(P_files); return; }
+    if (g_worker.joinable()) g_worker.join();
+    g_busy = true, g_cancel = false, g_percent = 0, g_stage = 0, g_result = 0, g_shown = 0, g_began = g_now;
+    g_lines.clear(), g_error.clear();
+    Settings s = g_set;
+    static const int kAniso[] = {0, 2, 4, 8, 16};
+    s.scale = g_set.scale + 1, s.language = g_set.language + 1, s.aniso = kAniso[std::clamp(g_set.aniso, 0, 4)];
+    g_worker = std::thread([s] {
+        int result = 2;
+        std::wstring error;
+        try { const fs::path made = build(s); std::lock_guard<std::mutex> hold(g_lock); g_made = made; result = 1; }
+        catch (const Cancelled &) { say(L"Cancelled. Nothing half-made was left."); }
+        catch (const Fail &f) { if (!g_cancel) error = f.text, say(L"ERROR: " + f.text); }
+        catch (const std::exception &e) { error = wide(e.what()); say(L"ERROR: " + error); }
+        { std::lock_guard<std::mutex> hold(g_lock); g_error = error; }
+        g_result = result, g_busy = false;
+        MessageBeep(result == 1 ? MB_OK : MB_ICONWARNING);
+        FLASHWINFO flash{sizeof flash, g_main, FLASHW_ALL | FLASHW_TIMERNOFG, 3, 0};
+        FlashWindowEx(&flash);
+    });
+}
+
+static void moon(float x, float y, float r, float a) {
+    for (int i = 6; i > 0; --i) circle(x, y, r + i * r * (.16f + .02f * (float)std::sin(g_now * .9)), {1, .45f, .18f}, a * .045f);
+    circle(x, y, r, {1, .74f, .45f}, a);
+    circle(x - r * .12f, y - r * .12f, r * .86f, {1, .84f, .60f}, a);
+    for (const auto &c : {std::array<float, 3>{-.3f, -.2f, .16f}, {.25f, .3f, .2f}, {.1f, -.45f, .1f}, {-.25f, .4f, .12f}}) circle(x + c[0] * r, y + c[1] * r, c[2] * r, {.93f, .62f, .36f}, a * .6f);
+    for (int i = -1; i <= 1; ++i) {  // three claw marks
+        const float c = x + i * r * .42f;
+        for (int k = 0; k < 14; ++k) {
+            const float t = k / 13.f * 2 - 1;
+            line(c - t * r * .30f + r * .02f, y + t * r * .9f, c - (t + .16f) * r * .30f + r * .02f, y + (t + .16f) * r * .9f, {.20f, .04f, .07f}, r * .11f * (1.05f - t * t), a);
+        }
+    }
+}
+static void scenery() {
+    fill({0, 0, kW, kH}, 0, kBack);
+    moon(mx(kW - 120, 0), 86, 150, .10f);
+    static struct Ember { float x, y, v, s, p; } e[44];
+    static bool made = false;
+    if (!made) for (auto &i : e) i = {(float)(rand() % 1080), (float)(rand() % 720), 8.f + rand() % 26, 1.f + (rand() % 22) / 10.f, (float)(rand() % 628) / 100};
+    made = true;
+    for (auto &i : e) {
+        i.y -= i.v * g_dt * (g_busy ? 3.f : 1.f);
+        if (i.y < -5) i.y = kH + 5, i.x = (float)(rand() % 1080);
+        circle(i.x + 14 * (float)std::sin(g_now * .6 + i.p), i.y, i.s, {1, .55f, .25f}, (.16f + .12f * (float)std::sin(g_now * 2 + i.p)) * std::min(1.f, i.y / 200 + .1f));
+    }
+}
+static void icon(int which, float x, float y, Col c) {
+    if (which == P_files) { stroke({x - 8, y - 6, 16, 13}, 2.5f, c, 1, 1.7f); line(x - 8, y - 2, x + 8, y - 2, c, 1.7f); }
+    if (which == P_settings) for (int i = -1; i < 2; ++i) line(x - 8, y + i * 6, x + 8, y + i * 6, c, 1.7f), circle(x + (i == 0 ? 4.f : -4.f), y + i * 6, 3, c);
+    if (which == P_build) { line(x - 5, y - 7, x + 7, y, c, 2), line(x + 7, y, x - 5, y + 7, c, 2), line(x - 5, y + 7, x - 5, y - 7, c, 2); }
+    if (which == P_tutorial) { stroke({x - 8, y - 8, 16, 16}, 8, c, 1, 1.7f); line(x, y - 1, x, y + 4, c, 2); circle(x, y - 4, 1.4f, c); }
+}
+static void sidebar() {
+    const Rect s = at(0, 0, kSideW, kH);
+    fill(s, 0, kSide, .93f);
+    moon(mx(50, 0), 56, 24, 1);
+    words(L"PROJECT", at(88, 34, 140, 18), 11, kSoft, 0, true);
+    words(L"Altered Beast", at(88, 50, 142, 26), 18, kGold, 0, true);
+    static const int names[] = {T_b_files, T_b_settings, T_b_build, T_b_tutorial};
+    const float mark = ease(1, (float)g_page, 16);
+    fill(at(14, 118 + mark * 52, kSideW - 28, 44), 11, kGold, .16f);
+    fill(at(14, 128 + mark * 52, 4, 24), 2, kGold);
+    for (int i = 0; i < P_count; ++i) {
+        const Act a = press(at(14, 118 + i * 52.f, kSideW - 28, 44));
+        if (a.click) go((Page)i);
+        const Col c = g_page == i ? kGold : mix(kSoft, kText, a.hot);
+        icon(i, mx(42, 0), 140 + i * 52.f, c);
+        words(tr(names[i]), at(66, 118 + i * 52.f, kSideW - 100, 44), 15, c, 0, g_page == i);
+        const bool done = i == P_files && iso_ok() && out_ok();
+        if (done) circle(mx(kSideW - 32, 0), 140 + i * 52.f, 4, kGreen);
+        if (i == P_build && g_busy) circle(mx(kSideW - 32, 0), 140 + i * 52.f, 4 + (float)std::sin(g_now * 6), kGold);
+    }
+    std::vector<std::wstring> languages;
+    for (int i = 0; i < kLangCount; ++i) languages.push_back(kTexts[i][T_name]);
+    int now = g_lang;
+    choice(L"", now, languages, 14, kH - 60, kSideW - 28);
+    const float gx = mx(36, 0), gy = kH - 40;  // a globe: a language's name says enough
+    stroke({gx - 8, gy - 8, 16, 16}, 8, kSoft, 1, 1.4f), stroke({gx - 3.5f, gy - 8, 7, 16}, 3.5f, kSoft, 1, 1.2f), line(gx - 8, gy, gx + 8, gy, kSoft, 1.2f);
+    if (now != g_lang) g_lang = now;
+    static int chosen = -1;
+    if (g_open_list && g_list.value == &now) g_list.value = &(chosen = now);
+    if (chosen >= 0 && chosen != g_lang) g_lang = chosen, chosen = -1;
+}
+static void title(const wchar_t *text, float x) {
+    words(text, at(x, 34, 700, 44), 30, kText, 0, true);
+    fill(at(x, 80, 54, 4), 2, kGold);
+}
+static void page_files(float x, float w) {
+    title(tr(T_b_files), x);
+    words(tr(T_b_tagline), at(x, 94, w, 26), 14, kSoft);
+    const Rect d = at(x, 136, w, 214);
+    const Act a = press(d);
+    const bool ok = iso_ok();
+    fill(d, 20, mix(kCard, kOver, a.hot), .92f);
+    // a dashed edge that runs round
+    ID2D1StrokeStyle *dash = nullptr;
+    D2D1_STROKE_STYLE_PROPERTIES sp{};
+    sp.dashStyle = D2D1_DASH_STYLE_DASH, sp.miterLimit = 10, sp.dashOffset = (float)std::fmod(g_now * (a.hover ? 6 : 1.5), 1000);
+    if (SUCCEEDED(g_d2d->CreateStrokeStyle(&sp, nullptr, 0, &dash))) {
+        g_brush->SetColor(color(ok ? kGreen : mix(kLine, kGold, .4f + .6f * a.hot)));
+        const D2D1_ROUNDED_RECT rr{{d.x + 1, d.y + 1, d.x + d.w - 1, d.y + d.h - 1}, 20, 20};
+        g_rt->DrawRoundedRectangle(&rr, g_brush, 2, dash);
+        dash->Release();
+    }
+    const float cx = d.x + d.w / 2, cy = d.y + 78 + (ok ? 0 : 4 * (float)std::sin(g_now * 2));
+    circle(cx, cy, 44, ok ? kGreen : kGold, .14f), circle(cx, cy, 34, mix(kSide, ok ? kGreen : kGold, .35f)), circle(cx, cy, 10, kSide), circle(cx, cy, 4, ok ? kGreen : kGold);
+    const float turn = (float)g_now * (ok ? 1.6f : .5f);
+    for (int i = 0; i < 2; ++i) line(cx + 14 * std::cos(turn + i * 3.14159f), cy + 14 * std::sin(turn + i * 3.14159f), cx + 29 * std::cos(turn + i * 3.14159f), cy + 29 * std::sin(turn + i * 3.14159f), kText, 3, .35f);
+    words(ok ? g_set.iso.filename().wstring() : tr(T_b_iso), {d.x + 24, d.y + 134, d.w - 48, 30}, 18, ok ? kGreen : kText, 1, true);
+    words(ok ? g_set.iso.parent_path().wstring() : tr(T_b_drop), {d.x + 24, d.y + 164, d.w - 48, 24}, 13, kSoft, 1);
+    if (a.click) if (const fs::path p = pick(false); !p.empty()) g_set.iso = p;
+    words(tr(T_b_output), at(x, 370, w, 24), 15, kText, 0, true);
+    const Rect o = at(x, 400, w - 140, 46);
+    fill(o, 12, kCard, .95f);
+    words(g_set.out.empty() ? L"PPSA91988" : (g_set.out / L"PPSA91988").wstring(), at(x + 16, 400, w - 172, 46), 14, out_ok() ? kText : kSoft);
+    if (button(tr(T_b_browse), at(x + w - 128, 400, 128, 46), false)) if (const fs::path p = pick(true); !p.empty()) g_set.out = p;
+    words(tr(T_b_legal), at(x, 474, w, 60), 12, kSoft, 0, false, true);
+    if (button(tr(T_b_settings), at(x + w - 230, 590, 230, 50), true)) go(P_settings);
+}
+static void page_settings(float x, float w) {
+    title(tr(T_b_settings), x);
+    const float g = 16, cw = (w - g) / 2, r = x + cw + g;
+    const std::vector<std::wstring> scales{L"1x", L"2x", L"3x ~1080p", L"4x", L"5x", L"6x ~4K", L"7x", L"8x"};
+    words(tr(T_graphics), at(x, 104, cw, 26), 15, kGold, 0, true);
+    choice(tr(T_resolution), g_set.scale, scales, x, 134, cw);
+    choice(tr(T_vsync), g_set.present, {tr(T_vsync_on), tr(T_vsync_low), tr(T_vsync_off)}, x, 180, cw);
+    choice(tr(T_aniso), g_set.aniso, {tr(T_off), L"2x", L"4x", L"8x", L"16x"}, x, 226, cw);
+    toggle(T_b_wide, g_set.wide, x, 272, cw);
+    toggle(T_fxaa, g_set.fxaa, x, 318, cw);
+    slider(T_sharpen, g_set.sharpen, 0, 100, 5, L"", x, 364, cw);
+    slider(T_brightness, g_set.brightness, 5, 100, 5, L"", x, 410, cw);
+    slider(T_contrast, g_set.contrast, 5, 100, 5, L"", x, 456, cw);
+    slider(T_saturation, g_set.saturation, 5, 100, 5, L"", x, 502, cw);
+    words(tr(T_camera), at(r, 104, cw, 26), 15, kGold, 0, true);
+    slider(T_cam_speed, g_set.cam_speed, 25, 200, 5, L"%", r, 134, cw);
+    toggle(T_invert_v, g_set.invert_v, r, 180, cw);
+    toggle(T_invert_h, g_set.invert_h, r, 226, cw);
+    words(tr(T_general), at(r, 282, cw, 26), 15, kGold, 0, true);
+    choice(tr(T_b_game_language), g_set.language, {L"English", L"Fran\u00E7ais", L"Espa\u00F1ol", L"Deutsch", L"Italiano"}, r, 312, cw);
+    slider(T_volume, g_set.volume, 0, 100, 5, L"%", r, 358, cw);
+    toggle(T_b_start_menu, g_set.show, r, 404, cw);
+    words(std::wstring(tr(T_combo_info)) + L" L3 + R3", at(r + 14, 450, cw - 28, 44), 13, kSoft, 0, false, true);
+    if (button(tr(T_b_build), at(x + w - 230, 590, 230, 50), true)) go(P_build);
+}
+static void page_build(float x, float w) {
+    title(tr(T_b_build), x);
+    const bool busy = g_busy;
+    const int result = g_result;
+    std::wstring error;
+    {
+        std::lock_guard<std::mutex> hold(g_lock);
+        for (std::size_t end; (end = g_pending.find(L"\r\n")) != std::wstring::npos; g_pending.erase(0, end + 2)) g_lines.push_back(g_pending.substr(0, end));
+        error = g_error;
+    }
+    if (g_lines.size() > 500) g_lines.erase(g_lines.begin(), g_lines.end() - 400);
+    g_shown += ((float)g_percent - g_shown) * (1 - std::exp(-5 * g_dt));
+    const float cx = mx(x + 150, 0), cy = 250, rad = 104;
+    // the ring
+    const Col rc = result == 1 ? kGreen : result == 2 ? kRed : kGold;
+    const float part = busy || result ? g_shown / 100 : 0;
+    for (int i = 0; i < 120; ++i) {
+        const float t0 = i / 120.f, a0 = (t0 - .25f) * 6.28319f, a1 = (t0 + .0075f - .25f) * 6.28319f;
+        const bool on = t0 < part;
+        const float wave = busy && on ? 3 * std::max(0.f, (float)std::sin(g_now * 4 - i * .16f)) : 0;
+        line(cx + rad * std::cos(a0), cy + rad * std::sin(a0), cx + rad * std::cos(a1), cy + rad * std::sin(a1), on ? rc : kLine, on ? 9 + wave : 6);
+    }
+    if (!busy && !result) moon(cx, cy, 62, 1);
+    else words(result == 1 ? L"\u2713" : result == 2 ? L"!" : std::to_wstring((int)(g_shown + .5f)) + L"%", {cx - 90, cy - 45, 180, 90}, 46, rc, 1, true);
+    // the steps
+    static const int steps[] = {T_b_checking, T_b_translating, T_b_compiling, T_b_linking, T_b_copying};
+    for (int i = 0; i < 5; ++i) {
+        const float y = 136 + i * 46.f;
+        const int s = g_stage;
+        const bool done = result == 1 || i + 1 < s, now = busy && i + 1 == s;
+        if (i < 4) line(mx(x + 330, 0), y + 30, mx(x + 330, 0), y + 56, done ? kGold : kLine, 2);
+        if (now) circle(mx(x + 330, 0), y + 20, 13 + 2 * (float)std::sin(g_now * 5), kGold, .25f);
+        circle(mx(x + 330, 0), y + 20, 9, done || now ? kGold : kLine);
+        words(done ? L"\u2713" : std::to_wstring(i + 1), {mx(x + 330, 0) - 12, y + 8, 24, 24}, 11, done || now ? kDark : kSoft, 1, true);
+        words(tr(steps[i]), at(x + 356, y, w - 356, 40), 15, now ? kGold : done ? kText : kSoft, 0, now);
+    }
+    // the log's end; before the start, what is about to be done
+    const Rect l = at(x, 392, w, 176);
+    fill(l, 14, kSide, .92f);
+    if (!busy && !result) {
+        words(tr(T_b_iso), {l.x + 24, l.y + 20, l.w - 48, 22}, 13, kSoft);
+        words(iso_ok() ? g_set.iso.wstring() : tr(T_b_need_iso), {l.x + 24, l.y + 44, l.w - 48, 28}, 16, iso_ok() ? kText : kRed, 0, true);
+        words(tr(T_b_output), {l.x + 24, l.y + 92, l.w - 48, 22}, 13, kSoft);
+        words(out_ok() ? (g_set.out / L"PPSA91988").wstring() : tr(T_b_need_out), {l.x + 24, l.y + 116, l.w - 48, 28}, 16, out_ok() ? kText : kRed, 0, true);
+    }
+    if (result) words(result == 1 ? tr(T_b_ready) : tr(T_b_failed), {l.x + 18, l.y + 12, l.w - 36, 26}, 17, rc, 0, true);
+    else if (busy) {
+        const int seconds = (int)(g_now - g_began);
+        wchar_t clock[32];
+        swprintf(clock, 32, L"   %d:%02d", seconds / 60, seconds % 60);
+        words(tr(T_b_working) + std::wstring(clock), {l.x + 18, l.y + 12, l.w - 36, 26}, 15, kGold, 0, true);
+    }
+    if (result == 2 && !error.empty()) words(error, {l.x + 18, l.y + 44, l.w - 36, 120}, 14, kText, 0, false, true);
+    else if (result == 1) words(tr(T_b_step4), {l.x + 18, l.y + 44, l.w - 36, 60}, 14, kText, 0, false, true);
+    else if (busy) {
+        const std::size_t n = std::min<std::size_t>(g_lines.size(), 6);
+        const int was = g_lang;
+        g_lang = 0;  // the log is English and reads from the left
+        for (std::size_t i = 0; i < n; ++i) words(g_lines[g_lines.size() - n + i], {l.x + 18, l.y + 44 + i * 20.f, l.w - 36, 20}, 12, kSoft);
+        g_lang = was;
+    }
+    if (busy) {
+        if (button(tr(T_b_cancel), at(x + w - 200, 590, 200, 50), false)) g_cancel = true, TerminateJobObject(g_job, 1);
+    } else {
+        if (button(tr(T_b_create), at(x + w - 330, 590, 330, 50), true)) start_build();
+        if (result == 1 && button(tr(T_b_open_folder), at(x, 590, 200, 50), false)) ShellExecuteW(g_main, L"open", g_made.parent_path().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+        if (result == 1 && button(tr(T_b_tutorial), at(x + 212, 590, 160, 50), false)) go(P_tutorial);
+    }
+}
+static void page_tutorial(float x, float w) {
+    title(tr(T_b_tutorial), x);
+    static const int steps[] = {T_b_step1, T_b_step2, T_b_step3, T_b_step4, T_b_step5, T_b_step6};
+    for (int i = 0; i < 6; ++i) {
+        const float in = std::clamp(g_page_in * 2.2f - i * .2f, 0.f, 1.f), y = 104 + i * 79.f + (1 - in) * 26;
+        const Rect r = at(x, y, w, 70);
+        const bool over = r.has(g_mx, g_my) && !g_open_list;
+        const float hot = ease(7000 + i, over ? 1.f : 0.f);
+        fill(r, 14, mix(kCard, kOver, hot), .95f * in);
+        circle(mx(x + 38, 0), y + 35, 18 + 2 * hot, kGold, in);
+        words(std::to_wstring(i + 1), {mx(x + 38, 0) - 18, y + 17, 36, 36}, 17, kDark, 1, true, false, in);
+        words(tr(steps[i]), at(x + 76, y + 5, w - 96, 60), 14, kText, 0, false, true, in, true);
+    }
+    words(tr(T_b_legal), at(x, 590, w - 230, 60), 12, kSoft, 0, false, true);
+    if (button(L"ShadowMountPlus", at(x + w - 200, 590, 200, 46), false, true, 14)) ShellExecuteW(g_main, L"open", L"https://github.com/drakmor/shadowMountPlus", nullptr, nullptr, SW_SHOWNORMAL);
+}
+static void draw_list() {  // an open drop-down, over everything
+    if (!g_open_list || !g_list.value) { g_open_list = 0; return; }
+    const float row = 32, h = std::min(row * g_list.items.size() + 12, 500.f);
+    Rect r{g_list.r.x, g_list.r.y + g_list.r.h + 6, g_list.r.w, h};
+    if (r.y + h > kH - 8) r.y = g_list.r.y - h - 6;
+    fill({r.x - 2, r.y - 1, r.w + 4, r.h + 6}, 14, {0, 0, 0}, .35f);
+    fill(r, 12, kOver), stroke(r, 12, kLine);
+    for (std::size_t i = 0; i < g_list.items.size(); ++i) {
+        const Rect e{r.x + 6, r.y + 6 + i * row, r.w - 12, row};
+        const bool over = e.has(g_mx, g_my), on = (int)i == *g_list.value;
+        if (over) g_hot = true, fill(e, 8, kGold, .18f);
+        words(g_list.items[i], {e.x + 10, e.y, e.w - 20, row}, 14, on ? kGold : kText, 0, on);
+        if (over && g_click) *g_list.value = (int)i, g_open_list = 0;
+    }
+    if (g_click) g_open_list = 0;
+}
+static bool target() {
+    if (g_rt) return true;
+    RECT c;
+    GetClientRect(g_main, &c);
+    D2D1_RENDER_TARGET_PROPERTIES p{};
+    p.dpiX = p.dpiY = 96;
+    D2D1_HWND_RENDER_TARGET_PROPERTIES hp{};
+    hp.hwnd = g_main, hp.pixelSize = {(UINT32)c.right, (UINT32)c.bottom};
+    if (FAILED(g_d2d->CreateHwndRenderTarget(&p, &hp, &g_rt))) return false;
+    const D2D1_COLOR_F white{1, 1, 1, 1};
+    if (FAILED(g_rt->CreateSolidColorBrush(&white, nullptr, &g_brush))) { drop(g_rt); return false; }
+    g_rt->SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+    return true;
+}
+static void frame() {
+    static LARGE_INTEGER f, last;
+    if (!f.QuadPart) QueryPerformanceFrequency(&f), QueryPerformanceCounter(&last);
+    LARGE_INTEGER t;
+    QueryPerformanceCounter(&t);
+    g_dt = std::min(.05f, (float)(t.QuadPart - last.QuadPart) / f.QuadPart), last = t, g_now += g_dt;
+    if (!target()) return;
+    g_next = 0, g_hot = false, g_list.value = nullptr;
+    if (g_page_in < 1) g_page_in = std::min(1.f, g_page_in + g_dt * 3.2f);
+    g_rt->BeginDraw();
+    const D2D1_MATRIX_3X2_F scale{{{g_dpi, 0, 0, g_dpi, 0, 0}}};
+    g_rt->SetTransform(&scale);
+    scenery();
+    const float e = 1 - (1 - g_page_in) * (1 - g_page_in) * (1 - g_page_in), slide = (1 - e) * 46 * g_page_step, x = kSideW + 40 + slide, w = kW - kSideW - 80;
+    if (g_page == P_files) page_files(x, w);
+    if (g_page == P_settings) page_settings(x, w);
+    if (g_page == P_build) page_build(x, w);
+    if (g_page == P_tutorial) page_tutorial(x, w);
+    if (e < 1) fill(at(kSideW, 0, kW - kSideW, kH), 0, kBack, 1 - e);
+    sidebar();
+    if (g_note_until > g_now) {
+        const float a = (float)std::min(1., (g_note_until - g_now) * 3);
+        const Rect r = at(kSideW + 160, 660, 500, 42);
+        fill(r, 21, kGold, a), words(g_note, {r.x + 16, r.y, r.w - 32, r.h}, 14, kDark, 1, true, false, a);
+    }
+    draw_list();
+    if (g_rt->EndDraw() == (HRESULT)D2DERR_RECREATE_TARGET) drop(g_brush), drop(g_rt);
+    if (g_release) g_drag = 0;
+    if (g_focus > g_next) g_focus = 1;
+    if (g_focus < 0) g_focus = g_next;
+    g_click = g_release = g_enter = false, g_key = 0;
+}
+static LRESULT CALLBACK proc(HWND w, UINT m, WPARAM a, LPARAM b) {
+    switch (m) {
+    case WM_MOUSEMOVE: {
+        g_mx = GET_X_LPARAM(b) / g_dpi, g_my = GET_Y_LPARAM(b) / g_dpi;
+        TRACKMOUSEEVENT t{sizeof t, TME_LEAVE, w, 0};
+        TrackMouseEvent(&t);
+        return 0;
+    }
+    case WM_MOUSELEAVE: if (!g_drag) g_mx = g_my = -1; return 0;
+    case WM_LBUTTONDOWN: g_mx = GET_X_LPARAM(b) / g_dpi, g_my = GET_Y_LPARAM(b) / g_dpi, g_down = g_click = true, g_focus = 0; SetCapture(w); return 0;
+    case WM_LBUTTONUP: g_down = false, g_release = true; ReleaseCapture(); return 0;
+    case WM_KEYDOWN:
+        if (a == VK_TAB) g_focus += GetKeyState(VK_SHIFT) < 0 ? -1 : 1;
+        if (a == VK_RETURN || a == VK_SPACE) g_enter = true;
+        if (a == VK_LEFT || a == VK_RIGHT) g_key = (a == VK_RIGHT) != kLangRtl[g_lang] ? 1 : -1;
+        if (a == VK_ESCAPE) g_open_list = 0;
+        return 0;
+    case WM_SETCURSOR:
+        if (LOWORD(b) == HTCLIENT) { SetCursor(LoadCursorW(nullptr, g_hot ? IDC_HAND : IDC_ARROW)); return TRUE; }
+        break;
+    case WM_DROPFILES: {
+        wchar_t p[32768];
+        std::error_code e;
+        if (DragQueryFileW((HDROP)a, 0, p, 32768)) (fs::is_directory(p, e) ? g_set.out : g_set.iso) = p;
+        DragFinish((HDROP)a);
+        go(P_files);
+        return 0;
+    }
+    case WM_DPICHANGED: {
+        g_dpi = LOWORD(a) / 96.f;
+        const RECT *r = (const RECT *)b;
+        SetWindowPos(w, nullptr, r->left, r->top, r->right - r->left, r->bottom - r->top, SWP_NOZORDER | SWP_NOACTIVATE);
+        return 0;
+    }
+    case WM_SIZE: if (g_rt && a != SIZE_MINIMIZED) { const D2D1_SIZE_U s{LOWORD(b), HIWORD(b)}; g_rt->Resize(&s); } return 0;
+    case WM_ERASEBKGND: return 1;
+    case WM_CLOSE:
+        if (g_busy) {
+            if (MessageBoxW(w, (std::wstring(tr(T_b_cancel)) + L"?").c_str(), L"Project Altered Beast", MB_YESNO | MB_ICONQUESTION) != IDYES) return 0;
+            g_cancel = true;
+            TerminateJobObject(g_job, 1);
+        }
+        if (g_worker.joinable()) g_worker.join();
+        DestroyWindow(w);
+        return 0;
+    case WM_DESTROY: PostQuitMessage(0); return 0;
+    }
+    return DefWindowProcW(w, m, a, b);
+}
+static int system_language() {
+    ULONG count = 0, size = 0;
+    std::wstring names;
+    if (GetUserPreferredUILanguages(MUI_LANGUAGE_NAME, &count, nullptr, &size) && size) {
+        names.resize(size);
+        GetUserPreferredUILanguages(MUI_LANGUAGE_NAME, &count, names.data(), &size);
+    }
+    for (const wchar_t *n = names.c_str(); *n; n += std::wcslen(n) + 1)  // the player's list, the first one this program has
+        for (int i = 0; i < kLangCount; ++i)
+            if (!std::wcsncmp(n, kLangCodes[i], 2)) return i;
+    return 0;
+}
+
+int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
+    g_lang = system_language();
+    g_job = CreateJobObjectW(nullptr, nullptr);
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION limit{};
+    limit.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    SetInformationJobObject(g_job, JobObjectExtendedLimitInformation, &limit, sizeof limit);
+    PWSTR local = nullptr;
+    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &local))) {
+        std::error_code error;
+        const fs::path folder = fs::path(local) / L"ProjectAlteredBeast-PS5-Builder";
+        fs::create_directories(folder, error);
+        g_log = _wfopen((folder / L"last-build.log").c_str(), L"wb");
+        CoTaskMemFree(local);
+    }
+    int argc = 0;
+    wchar_t **argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    if (argc >= 4 && !std::wcscmp(argv[1], L"--build")) {  // --build <iso> <folder> [--no-widescreen]: without a window
+        g_console = true, g_lang = 0;
+        Settings s;
+        s.iso = argv[2], s.out = argv[3];
+        for (int i = 4; i < argc; ++i) if (!std::wcscmp(argv[i], L"--no-widescreen")) s.wide = false; else if (!std::wcscmp(argv[i], L"--objects") && i + 1 < argc) s.objects = argv[i + 1];
+        try { build(s); return 0; }
+        catch (const Fail &f) { say(L"ERROR: " + f.text); }
+        catch (const std::exception &e) { say(L"ERROR: " + wide(e.what())); }
+        return 1;
+    }
+    for (int i = 1; i + 1 < argc; ++i) {  // for the pictures in the README: --language xx --page n --iso file --out folder
+        if (!std::wcscmp(argv[i], L"--language")) for (int l = 0; l < kLangCount; ++l) if (!std::wcscmp(argv[i + 1], kLangCodes[l])) g_lang = l;
+        if (!std::wcscmp(argv[i], L"--page")) g_page = (Page)std::clamp(_wtoi(argv[i + 1]), 0, P_count - 1);
+        if (!std::wcscmp(argv[i], L"--iso")) g_set.iso = argv[i + 1];
+        if (!std::wcscmp(argv[i], L"--out")) g_set.out = argv[i + 1];
+    }
+    // in the window the lists' places are kept, not the values
+    g_set.scale = 3, g_set.aniso = 4, g_set.language = 0;
+    static const wchar_t *const game[] = {L"en", L"fr", L"es", L"de", L"it"};
+    wchar_t locale[LOCALE_NAME_MAX_LENGTH] = {};
+    GetUserDefaultLocaleName(locale, LOCALE_NAME_MAX_LENGTH);
+    for (int i = 0; i < 5; ++i) if (!std::wcscmp(kLangCodes[g_lang], game[i]) || (i == 4 && !std::wcsncmp(locale, L"it", 2))) g_set.language = i;
+
+    CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    if (FAILED(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, __uuidof(ID2D1Factory), nullptr, reinterpret_cast<void **>(&g_d2d))) ||
+        FAILED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory), reinterpret_cast<IUnknown **>(&g_dw)))) return 1;
+    HDC screen = GetDC(nullptr);
+    g_dpi = GetDeviceCaps(screen, LOGPIXELSX) / 96.f;
+    ReleaseDC(nullptr, screen);
+    RECT area{};
+    SystemParametersInfoW(SPI_GETWORKAREA, 0, &area, 0);
+    if (area.bottom - area.top > 200) g_dpi = std::min({g_dpi, (area.bottom - area.top - 50) / kH, (area.right - area.left - 20) / kW});  // small screens: the whole window fits
+    WNDCLASSEXW wc{sizeof wc};
+    wc.lpfnWndProc = proc, wc.hInstance = instance, wc.lpszClassName = L"ProjectAlteredBeast";
+    wc.hIcon = wc.hIconSm = LoadIconW(instance, MAKEINTRESOURCEW(1));
+    RegisterClassExW(&wc);
+    RECT r{0, 0, (LONG)std::lround(kW * g_dpi), (LONG)std::lround(kH * g_dpi)};
+    const DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
+    AdjustWindowRect(&r, style, FALSE);
+    const int ww = r.right - r.left, wh = r.bottom - r.top;
+    g_main = CreateWindowExW(WS_EX_ACCEPTFILES, wc.lpszClassName, L"Project Altered Beast - PS5 Builder", style, area.left + std::max(0L, (area.right - area.left - ww) / 2),
+                             area.top + std::max(0L, (area.bottom - area.top - wh) / 2), ww, wh, nullptr, nullptr, instance, nullptr);
+    BOOL dark = TRUE;
+    DwmSetWindowAttribute(g_main, 20, &dark, sizeof dark);
+    ShowWindow(g_main, SW_SHOW);
+    for (;;) {
+        for (MSG msg; PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE);) {
+            if (msg.message == WM_QUIT) ExitProcess(0);
+            TranslateMessage(&msg), DispatchMessageW(&msg);
+        }
+        if (IsIconic(g_main)) { MsgWaitForMultipleObjects(0, nullptr, FALSE, 200, QS_ALLINPUT); continue; }
+        frame();  // waits for the screen's refresh by itself
+        if (GetForegroundWindow() != g_main) MsgWaitForMultipleObjects(0, nullptr, FALSE, 50, QS_ALLINPUT);  // in the background: twenty a second, the compilers need the processor
+    }
+}
