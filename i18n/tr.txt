@@ -1,0 +1,81 @@
+Türkçe
+Grafikler
+Kontroller
+Kamera
+Genel
+OYUNU BAŞLAT
+OYUNA DÖN
+Dahili çözünürlük
+VSync
+Açık
+Düşük gecikme
+Kapalı
+FXAA yumuşatma
+Anizotropik filtre
+Keskinlik
+Parlaklık
+Kontrast
+Doygunluk
+Kamera hassasiyeti
+Kamerayı yukarı/aşağı ters çevir
+Kamerayı sol/sağ ters çevir
+Çubuk ölü bölgesi
+Titreşim
+Ses düzeyi
+Menü dili
+Oyun başlarken bu ekranı göster
+Bu menüyü açan tuşlar
+Varsayılana dön
+Evet
+Hayır
+Bir tuşa basın…
+2 veya 3 tuşu birlikte basılı tutun…
+Oyun bir sonraki açılışta uygular
+Sekme
+Seç
+Değiştir
+Kapat
+Oynarken bu menüyü aç:
+Yukarı
+Aşağı
+Sol
+Sağ
+Çarpı
+Daire
+Kare
+Üçgen
+Kendi PS2 diskiniz, PS5'te yerel
+Dosyalar
+Ayarlar
+Oluştur
+Kılavuz
+Disk görüntüsü (.iso)
+.iso dosyanızı buraya bırakın veya seçmek için tıklayın
+Hedef klasör
+Gözat
+Geniş ekran 16:9
+Oyun dili
+Oyun başlarken ayar ekranını göster
+PS5 KLASÖRÜNÜ OLUŞTUR
+İPTAL
+Çalışıyor…
+PS5 klasörünüz hazır
+Oluşturma durdu
+Klasörü aç
+Önce .iso dosyanızı seçin
+Önce hedef klasörü seçin
+Kendi Altered Beast PS2 diskinizi (Avrupa, SLES-53024) .iso dosyasına aktarın.
+.iso dosyasını ve hedef klasörü seçin, ayarları yapın ve PS5 klasörünü oluştur'a basın.
+PS5'te homebrew ortamınızı çalıştırın, ardından FTP sunucusunu ve ShadowMountPlus'ı açın.
+PPSA91988 klasörünün tamamını bir FTP programıyla PS5'teki /data/homebrew/ konumuna kopyalayın.
+ShadowMountPlus ile bağlayın. Oyun ana ekranda görünür.
+Önce ayar ekranı açılır. Oynarken yeniden açmak için L3 + R3 tuşlarını basılı tutun.
+Resmî olmayan hayran projesi; SEGA veya Sony ile bağlantısı yoktur. Oyun dosyası içermez: kendi kopyanız gerekir.
+Disk denetleniyor
+Oyun kodu çevriliyor
+PS5 için derleniyor
+Bağlanıyor ve imzalanıyor
+Dosyalar kopyalanıyor
+Bu klasörde zaten PPSA91988 var. Başka bir klasör seçin veya onu taşıyın.
+Bu disk desteklenmiyor. PS2 için Altered Beast, Avrupa (SLES-53024) olmalı.
+Dosyalar yazılamadı. Yeterli boş alan var mı?

@@ -1,0 +1,117 @@
+# ProjectAlteredBeast-PS5-Builder
+
+Build **Altered Beast** (the 2005 PlayStation 2 game) as a native PS5 homebrew title from **your own PS2 disc image**.
+Choose your settings on the PC, then create a complete **PPSA91988** folder ready to transfer to your console.
+
+*[Leer en español](README.es.md)*
+
+![Files page](docs/screenshots/files.png)
+
+> **Status: early.** The builder and the title compile and pass the checks listed below. Console testing has just started, so expect
+> problems and please report them with your log.
+
+## No game files, no affiliation
+
+This is an unofficial, non-commercial fan project. It is **not affiliated with, endorsed by or connected to SEGA, Sony or any other
+rights holder**. Names and trademarks belong to their owners and are used only to say which game this works with.
+
+- We only share code. **No game code, graphics, sound, disc image, BIOS or encryption key is included** in this repository or its releases.
+- **You need your own copy of the game.** The builder reads your disc image on your own PC and does not change it. Do not ask for one here.
+- The folder it creates contains your copy of the game. It is for your own use: **do not share it**, and do not share its `eboot.bin`.
+- Rules about backups and homebrew are different in each country. You are responsible for following the ones where you live.
+
+The icon and the backgrounds are original drawings, made by [`ps5/make_art.py`](ps5/make_art.py).
+
+## What you need
+
+- Windows 10 or 11, 64-bit, with about 6 GB of free space. 8 GB of memory or more is better.
+- Your own **Altered Beast for PS2, European edition (SLES-53024)**, dumped as an `.iso`. Other editions are not supported yet.
+- A PS5 homebrew setup that supports native titles, using [ShadowMountPlus](https://github.com/drakmor/shadowMountPlus).
+
+## Create your PS5 folder
+
+1. Download the ZIP from **Releases** and extract **all of it**. Keep the `toolchain` folder beside the program.
+2. Open **ProjectAlteredBeast-PS5-Builder.exe**.
+3. **Files:** drop your `.iso` into the window and choose the output folder.
+4. **Settings:** choose the picture, camera, language and sound options.
+5. **Build:** press **Create PS5 folder**. Your disc's program is translated and compiled on your PC, which takes several minutes.
+6. Copy the finished **PPSA91988** folder to **/data/homebrew/** on the PS5, with an FTP program for example.
+7. Mount it with ShadowMountPlus. The game appears on the home screen.
+
+The **Tutorial** page in the builder shows these steps too.
+
+![Settings page](docs/screenshots/settings.png)
+
+## Settings on the console
+
+The settings screen opens before the game starts. You can also open it while playing by holding **L3 + R3**.
+
+![Settings screen on the PS5](docs/screenshots/ps5-menu.png)
+
+| Tab | What you can change |
+| --- | --- |
+| Graphics | Internal resolution (1x to 8x), VSync, anisotropic filter, FXAA, sharpening, brightness, contrast, saturation |
+| Controls | Every button of the PS2 controller |
+| Camera | Sensitivity, invert up/down, invert left/right, stick dead zone, vibration |
+| General | Show this screen when the game starts, the buttons that open it, language, volume, defaults |
+
+16:9 widescreen and the game's own language are chosen in the builder.
+
+The builder and the console's screen are in 15 languages and start in your system's language, or in English when it is not one of them:
+English, 简体中文, हिन्दी, Español, Français, العربية, বাংলা, Português, Русский, اردو, Bahasa Indonesia, Deutsch, 日本語, 한국어, Türkçe.
+Except for English, no native speaker has checked them yet. Corrections are welcome in [`i18n`](i18n).
+
+## Files
+
+| Path inside PPSA91988 | Contents |
+| --- | --- |
+| eboot.bin | The title, with the code compiled from your disc |
+| sce_sys/, sce_module/ | Title metadata, icon, backgrounds and runtime module |
+| gamedata/ | Your disc image and what the title needs to start |
+| userdata/settings.ini | Settings |
+| userdata/memcard.ps2 | Your saves |
+| logs/game.log, logs/startup.log | Logs: attach both when you report a problem |
+
+When you update, keep **userdata**. If the title runs from a read-only image, `userdata` and `logs` are in `/data/homebrew/PPSA91988`.
+The builder's own log is `%LOCALAPPDATA%\ProjectAlteredBeast-PS5-Builder\last-build.log`.
+
+## How it works
+
+1. The builder checks your disc's program by its SHA-256 and translates its machine code to C++ with
+   [ps2-native-recomp](https://github.com/exoteric33/ps2-native-recomp).
+2. [`ps5/recipe.json`](ps5/recipe.json) says where that code starts and where the vector-unit programs lie. It holds addresses, not game code.
+3. Clang compiles the result for the PS5. LLD links it with the runtime, PCSX2's renderer and the RADV Vulkan driver.
+4. The program is converted to the console's format and put into the title folder with your disc image.
+
+Code the translation did not cover is interpreted, because a title cannot compile code while it runs.
+
+## Build it from source
+
+On Ubuntu 24.04, with the packages listed at the top of [`scripts/build_ps5.sh`](scripts/build_ps5.sh):
+
+```sh
+scripts/build_ps5.sh   # the PS5 SDK, RADV, the runtime and the renderer; no game needed
+scripts/build_kit.sh   # the Windows builder and its toolchain folder, in dist/
+```
+
+After changing a text in `i18n`, run `python3 scripts/make_text.py`. `ps5/tests/menu_test.cpp` draws the console's settings screen on a PC.
+
+| Folder | Contents |
+| --- | --- |
+| builder | The Windows program |
+| ps5 | The title: start-up, controller, sound, settings screen, art |
+| port | ps2-native-recomp with the changes for the PS5 |
+| i18n | Texts in 15 languages |
+| scripts | Build scripts |
+
+## Credits
+
+**This project follows [TheSimpsonsGame-PS5-Builder](https://github.com/LoZazaMastro/TheSimpsonsGame-PS5-Builder) by LoZazaMastro.**
+The idea of a PC builder, the native start-up code, the linking and the packaging come from there. Thank you!
+
+It also stands on ps2-native-recomp by exoteric33 and contributors, PCSX2, PS5SX2 by swordpdf, and the PS5 SDK and Vulkan work of Mihawk-99,
+John Törnblom, BlackBearReloaded and Nazky. The full list is in [CREDITS.md](CREDITS.md).
+
+## License
+
+[GPL-3.0-or-later](LICENSE). Parts by others keep their own licenses, listed in [CREDITS.md](CREDITS.md). No warranty.

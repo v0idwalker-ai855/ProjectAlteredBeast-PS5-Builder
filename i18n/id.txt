@@ -1,0 +1,81 @@
+Bahasa Indonesia
+Grafis
+Kontrol
+Kamera
+Umum
+MULAI GAME
+KEMBALI KE GAME
+Resolusi internal
+VSync
+Aktif
+Latensi rendah
+Nonaktif
+Penghalusan FXAA
+Filter anisotropik
+Ketajaman
+Kecerahan
+Kontras
+Saturasi
+Sensitivitas kamera
+Balik kamera atas/bawah
+Balik kamera kiri/kanan
+Zona mati stik
+Getaran
+Volume
+Bahasa menu
+Tampilkan layar ini saat game dimulai
+Tombol untuk membuka menu ini
+Pulihkan bawaan
+Ya
+Tidak
+Tekan sebuah tombol…
+Tahan 2 atau 3 tombol bersamaan…
+Berlaku saat game dimulai berikutnya
+Tab
+Pilih
+Ubah
+Tutup
+Buka menu ini saat bermain:
+Atas
+Bawah
+Kiri
+Kanan
+Silang
+Lingkaran
+Kotak
+Segitiga
+Disk PS2 milikmu, native di PS5
+Berkas
+Pengaturan
+Buat
+Tutorial
+Image disk (.iso)
+Jatuhkan .iso di sini atau klik untuk memilih
+Folder tujuan
+Telusuri
+Layar lebar 16:9
+Bahasa game
+Tampilkan layar pengaturan saat game dimulai
+BUAT FOLDER PS5
+BATAL
+Sedang bekerja…
+Folder PS5 sudah siap
+Pembuatan terhenti
+Buka folder
+Pilih .iso terlebih dahulu
+Pilih folder tujuan terlebih dahulu
+Siapkan disk Altered Beast PS2 milikmu (Eropa, SLES-53024) dan salin menjadi berkas .iso.
+Pilih .iso dan folder tujuan, atur opsinya, lalu tekan Buat folder PS5.
+Di PS5, jalankan lingkungan homebrew, lalu buka server FTP dan ShadowMountPlus.
+Salin seluruh folder PPSA91988 ke /data/homebrew/ di PS5 dengan program FTP.
+Mount dengan ShadowMountPlus. Game muncul di layar utama.
+Layar pengaturan terbuka lebih dulu. Saat bermain, tahan L3 + R3 untuk membukanya lagi.
+Proyek penggemar tidak resmi, tidak terkait dengan SEGA atau Sony. Tidak berisi berkas game: kamu perlu salinan sendiri.
+Memeriksa disk
+Menerjemahkan kode game
+Mengompilasi untuk PS5
+Menautkan dan menandatangani
+Menyalin berkas
+Folder ini sudah berisi PPSA91988. Pilih yang lain atau pindahkan.
+Disk ini tidak didukung. Harus Altered Beast untuk PS2, Eropa (SLES-53024).
+Berkas tidak dapat ditulis. Apakah ruang kosong cukup?

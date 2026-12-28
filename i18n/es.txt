@@ -1,0 +1,81 @@
+Español
+Gráficos
+Controles
+Cámara
+General
+INICIAR JUEGO
+VOLVER AL JUEGO
+Resolución interna
+VSync
+Activado
+Baja latencia
+Desactivado
+Suavizado FXAA
+Filtro anisotrópico
+Nitidez
+Brillo
+Contraste
+Saturación
+Sensibilidad de cámara
+Invertir cámara arriba/abajo
+Invertir cámara izquierda/derecha
+Zona muerta del stick
+Vibración
+Volumen
+Idioma del menú
+Mostrar esta pantalla al iniciar el juego
+Botones que abren este menú
+Restaurar valores
+Sí
+No
+Pulsa un botón…
+Mantén 2 o 3 botones a la vez…
+Se aplica la próxima vez que inicies el juego
+Pestaña
+Elegir
+Cambiar
+Cerrar
+Abrir este menú durante la partida:
+Arriba
+Abajo
+Izquierda
+Derecha
+Cruz
+Círculo
+Cuadrado
+Triángulo
+Tu propio disco de PS2, nativo en PS5
+Archivos
+Ajustes
+Crear
+Tutorial
+Imagen del disco (.iso)
+Suelta aquí tu .iso o haz clic para elegirlo
+Carpeta de destino
+Elegir
+Pantalla ancha 16:9
+Idioma del juego
+Mostrar la pantalla de ajustes al iniciar el juego
+CREAR CARPETA PARA PS5
+CANCELAR
+Trabajando…
+Tu carpeta para PS5 está lista
+La creación se detuvo
+Abrir carpeta
+Elige primero tu .iso
+Elige primero la carpeta de destino
+Consigue tu propio disco de Altered Beast para PS2 (Europa, SLES-53024) y vuélcalo a un archivo .iso.
+Elige el .iso y una carpeta de destino, ajusta las opciones y pulsa Crear carpeta para PS5.
+En la PS5, activa tu entorno homebrew y abre un servidor FTP y ShadowMountPlus.
+Copia la carpeta PPSA91988 completa a /data/homebrew/ de la PS5 con un programa FTP.
+Móntala con ShadowMountPlus. El juego aparece en la pantalla de inicio.
+Primero se abre la pantalla de ajustes. Durante la partida, mantén L3 + R3 para abrirla de nuevo.
+Proyecto de fans no oficial, sin relación con SEGA ni Sony. No incluye archivos del juego: necesitas tu propia copia.
+Comprobando el disco
+Traduciendo el código del juego
+Compilando para PS5
+Enlazando y firmando
+Copiando archivos
+Esa carpeta ya tiene PPSA91988. Elige otra o muévela.
+Este no es el disco compatible. Debe ser Altered Beast para PS2, Europa (SLES-53024).
+No se pudieron escribir los archivos. ¿Hay espacio libre suficiente?

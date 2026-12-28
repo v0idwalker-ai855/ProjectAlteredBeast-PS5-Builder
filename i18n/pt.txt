@@ -1,0 +1,81 @@
+Português
+Gráficos
+Controles
+Câmera
+Geral
+INICIAR JOGO
+VOLTAR AO JOGO
+Resolução interna
+VSync
+Ligado
+Baixa latência
+Desligado
+Suavização FXAA
+Filtro anisotrópico
+Nitidez
+Brilho
+Contraste
+Saturação
+Sensibilidade da câmera
+Inverter câmera cima/baixo
+Inverter câmera esquerda/direita
+Zona morta do analógico
+Vibração
+Volume
+Idioma do menu
+Mostrar esta tela ao iniciar o jogo
+Botões que abrem este menu
+Restaurar padrões
+Sim
+Não
+Pressione um botão…
+Segure 2 ou 3 botões juntos…
+Vale na próxima vez que o jogo iniciar
+Aba
+Escolher
+Alterar
+Fechar
+Abrir este menu durante o jogo:
+Cima
+Baixo
+Esquerda
+Direita
+Xis
+Círculo
+Quadrado
+Triângulo
+Seu próprio disco de PS2, nativo no PS5
+Arquivos
+Ajustes
+Criar
+Tutorial
+Imagem do disco (.iso)
+Solte seu .iso aqui ou clique para escolher
+Pasta de destino
+Procurar
+Tela larga 16:9
+Idioma do jogo
+Mostrar a tela de ajustes ao iniciar o jogo
+CRIAR PASTA PARA PS5
+CANCELAR
+Trabalhando…
+Sua pasta para PS5 está pronta
+A criação parou
+Abrir pasta
+Escolha primeiro seu .iso
+Escolha primeiro a pasta de destino
+Tenha seu próprio disco de Altered Beast para PS2 (Europa, SLES-53024) e extraia-o para um arquivo .iso.
+Escolha o .iso e uma pasta de destino, ajuste as opções e pressione Criar pasta para PS5.
+No PS5, ative seu ambiente homebrew e abra um servidor FTP e o ShadowMountPlus.
+Copie a pasta PPSA91988 inteira para /data/homebrew/ do PS5 com um programa de FTP.
+Monte-a com o ShadowMountPlus. O jogo aparece na tela inicial.
+A tela de ajustes abre primeiro. Durante o jogo, segure L3 + R3 para abri-la de novo.
+Projeto de fãs não oficial, sem vínculo com SEGA ou Sony. Não inclui arquivos do jogo: você precisa da sua própria cópia.
+Verificando o disco
+Traduzindo o código do jogo
+Compilando para PS5
+Vinculando e assinando
+Copiando arquivos
+Essa pasta já tem PPSA91988. Escolha outra ou mova-a.
+Este não é o disco compatível. Precisa ser Altered Beast para PS2, Europa (SLES-53024).
+Não foi possível gravar os arquivos. Há espaço livre suficiente?
