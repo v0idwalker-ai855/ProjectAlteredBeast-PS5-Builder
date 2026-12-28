@@ -79,3 +79,8 @@ Dateien werden kopiert
 Dieser Ordner enthält bereits PPSA91988. Wähle einen anderen oder verschiebe ihn.
 Diese Disc wird nicht unterstützt. Nötig ist Altered Beast für PS2, Europa (SLES-53024).
 Die Dateien konnten nicht geschrieben werden. Ist genug Speicher frei?
+Titelbild (optional)
+Dein eigenes Bild für den Startbildschirm der PS5. Ohne Auswahl gilt das Bild des Projekts.
+Weiter
+Zurück
+Titelbild

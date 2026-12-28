@@ -79,3 +79,8 @@ Dosyalar kopyalanıyor
 Bu klasörde zaten PPSA91988 var. Başka bir klasör seçin veya onu taşıyın.
 Bu disk desteklenmiyor. PS2 için Altered Beast, Avrupa (SLES-53024) olmalı.
 Dosyalar yazılamadı. Yeterli boş alan var mı?
+Kapak görseli (isteğe bağlı)
+PS5 ana ekranı için kendi görseliniz. Seçilmezse projenin çizimi kullanılır.
+İleri
+Geri
+Kapak

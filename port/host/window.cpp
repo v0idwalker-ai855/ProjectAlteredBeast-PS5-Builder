@@ -2,6 +2,9 @@
 #ifdef AB_SETTINGS
 #include "menu_ps5.hpp"
 extern "C" int sceSystemServiceParamGetInt(int id, int *value);
+#ifdef __PROSPERO__
+extern "C" [[noreturn]] void ab_end_title(int status);  // ps5/compat_ps5.cpp
+#endif
 namespace ps2::gs::pcsx2 {  // runtime/src/gs/pcsx2/wire.cpp
 void ab_graphics(int fxaa, int aniso, int sharpen, int brightness, int contrast, int saturation, int vsync, bool live);
 }
@@ -264,7 +267,7 @@ bool attach_gpu() {
     SDL_GetWindowSizeInPixels(g_window, &w, &h);
     target.width = static_cast<std::uint32_t>(w);
     target.height = static_cast<std::uint32_t>(h);
-#ifdef __PROSPERO__  // the whole screen, through VK_KHR_display (VKSwapChain.cpp): any kind that is not "none"
+#if defined(__PROSPERO__) || defined(AB_TEST_DISPLAY)  // the whole screen, through VK_KHR_display (VKSwapChain.cpp): any kind that is not "none"
     target.kind = ps2::WindowTarget::X11;
     target.window = 1;
     return ps2::attach_window(target);
@@ -3233,5 +3236,8 @@ int run_window(const std::function<int()> &emulate) {
     if (g_card.state.load() == 0) SDL_Quit();  // a key card still open is on a thread inside SDL: the program ends without taking SDL down under it
     if (ps2::g_options.on_exit) ps2::g_options.on_exit();  // the host's log copy hands over the last lines before the process ends
     std::fflush(nullptr);
+#ifdef __PROSPERO__
+    ab_end_title(result);
+#endif
     std::_Exit(result);
 }

@@ -20,7 +20,8 @@ rights holder**. Names and trademarks belong to their owners and are used only t
 - The folder it creates contains your copy of the game. It is for your own use: **do not share it**, and do not share its `eboot.bin`.
 - Rules about backups and homebrew are different in each country. You are responsible for following the ones where you live.
 
-The icon and the backgrounds are original drawings, made by [`ps5/make_art.py`](ps5/make_art.py).
+The icon and the backgrounds are original drawings, made by [`ps5/make_art.py`](ps5/make_art.py). The game's cover is not included. If you
+choose a picture of your own, it is converted on your PC and only goes into your folder: do not add it to this repository or to a release.
 
 ## What you need
 
@@ -33,14 +34,17 @@ The icon and the backgrounds are original drawings, made by [`ps5/make_art.py`](
 1. Download the ZIP from **Releases** and extract **all of it**. Keep the `toolchain` folder beside the program.
 2. Open **ProjectAlteredBeast-PS5-Builder.exe**.
 3. **Files:** drop your `.iso` into the window and choose the output folder.
-4. **Settings:** choose the picture, camera, language and sound options.
-5. **Build:** press **Create PS5 folder**. Your disc's program is translated and compiled on your PC, which takes several minutes.
-6. Copy the finished **PPSA91988** folder to **/data/homebrew/** on the PS5, with an FTP program for example.
-7. Mount it with ShadowMountPlus. The game appears on the home screen.
+4. **Cover:** the project's own art, or a picture of yours. A `cover.jpg` or `cover.png` beside the program or the `.iso` is taken by itself.
+5. **Graphics, Controls, Camera, General:** the builder goes through every setting. Press **Next** on each page.
+6. **Build:** press **Create PS5 folder**. Your disc's program is translated and compiled on your PC, which takes several minutes.
+7. Copy the finished **PPSA91988** folder to **/data/homebrew/** on the PS5, with an FTP program for example.
+8. Mount it with ShadowMountPlus. The game appears on the home screen.
 
 The **Tutorial** page in the builder shows these steps too.
 
-![Settings page](docs/screenshots/settings.png)
+![Cover page](docs/screenshots/cover.png)
+
+![Graphics page](docs/screenshots/settings.png)
 
 ## Settings on the console
 
@@ -70,7 +74,7 @@ Except for English, no native speaker has checked them yet. Corrections are welc
 | gamedata/ | Your disc image and what the title needs to start |
 | userdata/settings.ini | Settings |
 | userdata/memcard.ps2 | Your saves |
-| logs/game.log, logs/startup.log | Logs: attach both when you report a problem |
+| logs/game.log, logs/startup.log | Logs: attach both when you report a problem. If the title stops, a notification shows the last lines |
 
 When you update, keep **userdata**. If the title runs from a read-only image, `userdata` and `logs` are in `/data/homebrew/PPSA91988`.
 The builder's own log is `%LOCALAPPDATA%\ProjectAlteredBeast-PS5-Builder\last-build.log`.

@@ -12,6 +12,7 @@
 extern "C" void prospero_startup_log(const char *message);
 extern "C" const char *prospero_state_root();
 extern "C" int sceSystemServiceHideSplashScreen();
+extern "C" [[noreturn]] void ab_end_title(int status);
 int ps2run_main(int argc, char **argv);
 
 namespace {
@@ -68,7 +69,7 @@ extern "C" int main(int, char **) {
         }
         if (args.size() == 1) {
             prospero_startup_log("main: gamedata/launch.txt is missing or empty: build the title again with the PC builder");
-            return 2;
+            ab_end_title(2);
         }
         std::vector<char *> argv;
         for (std::string &a : args) {
@@ -84,6 +85,5 @@ extern "C" int main(int, char **) {
         prospero_startup_log(e.what());
         std::fprintf(stderr, "[ps5] stopped: %s\n", e.what());
     }
-    std::fflush(nullptr);
-    return result;
+    ab_end_title(result);
 }

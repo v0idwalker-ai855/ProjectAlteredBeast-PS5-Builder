@@ -501,9 +501,17 @@ void start_card_helper() {
 // What a crash does after host/crash.cpp has written its lines: the newest memory card is kept beside the card file
 // (a closed terminal writes the card file as usual), and the log copy gets everything; if the copy thread is stuck (or is the thread
 // that crashed), the report's lines go into the log file from here. Only file handles and fixed buffers: another thread may hold a lock.
+#ifdef __PROSPERO__
+extern "C" void ab_notify(const char *text);  // ps5/compat_ps5.cpp
+#endif
 void after_crash([[maybe_unused]] bool crashed, [[maybe_unused]] const char *report, [[maybe_unused]] std::size_t size) {
     static char all[8192 + 640];
     std::size_t length = 0;
+#ifdef __PROSPERO__
+    static char seen[600];
+    std::snprintf(seen, sizeof seen, "Altered Beast stopped (logs/game.log)\n%.*s", static_cast<int>(std::min<std::size_t>(size, 500)), report);
+    ab_notify(seen);
+#endif
 #ifdef _WIN32
     char card[640];
     const int card_length = crash_card_line(card, sizeof card);

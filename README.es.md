@@ -28,10 +28,12 @@ derechos.** Los nombres y marcas son de sus dueños y solo se usan para indicar 
 1. Descarga el ZIP de **Releases** y extráelo **completo**. La carpeta `toolchain` debe quedar junto al programa.
 2. Abre **ProjectAlteredBeast-PS5-Builder.exe**.
 3. **Archivos:** suelta tu `.iso` en la ventana y elige la carpeta de destino.
-4. **Ajustes:** elige imagen, cámara, idioma y sonido.
-5. **Crear:** pulsa **Crear carpeta para PS5**. Tarda varios minutos.
-6. Copia la carpeta **PPSA91988** a **/data/homebrew/** en la PS5, por ejemplo con un programa FTP.
-7. Móntala con ShadowMountPlus. El juego aparece en la pantalla de inicio.
+4. **Portada:** el arte propio del proyecto o una imagen tuya. Si hay un `cover.jpg` o `cover.png` junto al programa o al `.iso`, se usa solo.
+   La carátula del juego no está incluida; la tuya se convierte en tu PC y no debe subirse aquí.
+5. **Gráficos, Controles, Cámara, General:** el builder pasa por todos los ajustes. Pulsa **Siguiente** en cada página.
+6. **Crear:** pulsa **Crear carpeta para PS5**. Tarda varios minutos.
+7. Copia la carpeta **PPSA91988** a **/data/homebrew/** en la PS5, por ejemplo con un programa FTP.
+8. Móntala con ShadowMountPlus. El juego aparece en la pantalla de inicio.
 
 Antes de empezar se abre la pantalla de ajustes. Durante la partida se abre manteniendo **L3 + R3**, combinación que puedes cambiar.
 

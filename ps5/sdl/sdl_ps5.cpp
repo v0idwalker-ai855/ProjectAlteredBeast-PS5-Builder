@@ -250,8 +250,17 @@ int SDL_SetRelativeMouseMode(SDL_bool) { return 0; }
 SDL_bool SDL_GetRelativeMouseMode(void) { return SDL_FALSE; }
 Uint32 SDL_GetMouseState(int *x, int *y) { if (x) *x = 0; if (y) *y = 0; return 0; }
 const Uint8 *SDL_GetKeyboardState(int *n) { if (n) *n = SDL_NUM_SCANCODES; return g_keyboard; }
-const char *SDL_GetScancodeName(SDL_Scancode) { return "?"; }
-SDL_Scancode SDL_GetScancodeFromName(const char *) { return SDL_SCANCODE_UNKNOWN; }
+// names only so that keys.ini reads back what it wrote
+const char *SDL_GetScancodeName(SDL_Scancode code) {
+    static char names[SDL_NUM_SCANCODES][8];
+    if (code <= 0 || code >= SDL_NUM_SCANCODES) return "";
+    if (!names[code][0]) std::snprintf(names[code], sizeof names[code], "Key%d", static_cast<int>(code));
+    return names[code];
+}
+SDL_Scancode SDL_GetScancodeFromName(const char *name) {
+    const int code = std::strncmp(name, "Key", 3) ? 0 : std::atoi(name + 3);
+    return static_cast<SDL_Scancode>(code > 0 && code < SDL_NUM_SCANCODES ? code : 0);
+}
 int SDL_ShowMessageBox(const SDL_MessageBoxData *data, int *button) {
     std::fprintf(stderr, "[window] %s: %s\n", data && data->title ? data->title : "", data && data->message ? data->message : "");
     if (button) *button = -1;

@@ -13,6 +13,7 @@
 #include <dwrite.h>
 #include <shlobj.h>
 #include <shobjidl.h>
+#include <wincodec.h>
 #include <windowsx.h>
 #include <bcrypt.h>
 
@@ -46,11 +47,15 @@ struct Fail : std::runtime_error {
 };
 struct Cancelled {};
 
+// the PS2 pad's buttons, and with the same names the PS5's: the menu's file uses them (ps5/menu_ps5.cpp)
+static const char *const kPad[16] = {"cross", "circle", "square", "triangle", "l1", "r1", "l2", "r2", "l3", "r3", "up", "down", "left", "right", "select", "start"};
+static const char *const kCombos[] = {"l3+r3", "l1+r1+l3", "l1+r1+r3", "l1+r1+select", "l2+r2+select", "select+start"};
 struct Settings {
-    fs::path iso, out, objects;  // objects: for tests, a folder of compiled files that are taken as they are
+    int pad[16] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15}, combo = 0;
+    fs::path iso, out, cover, objects;  // objects: for tests, a folder of compiled files that are taken as they are
     int scale = 4, language = 1, present = 0, aniso = 16, sharpen = 0, volume = 100, brightness = 50, contrast = 50, saturation = 50;
-    int cam_speed = 100;
-    bool wide = true, fxaa = false, invert_v = false, invert_h = false, show = true;
+    int cam_speed = 100, dead_zone = 8;
+    bool wide = true, fxaa = false, invert_v = false, invert_h = false, show = true, vibration = true;
 };
 
 // ---------------------------------------------------------------- log and progress
@@ -198,6 +203,211 @@ static void must(const std::wstring &what, const std::wstring &command, const fs
     }
 }
 
+// ---------------------------------------------------------------- the player's own cover: icon and backgrounds are made from it on this PC only
+template <class I> struct Com {
+    I *p = nullptr;
+    ~Com() { if (p) p->Release(); }
+    I **operator&() { return &p; }
+    I *operator->() const { return p; }
+    operator I *() const { return p; }
+};
+struct Image {
+    UINT w = 0, h = 0;
+    std::vector<std::uint32_t> px;  // blue in the low byte, opaque
+};
+static void good(HRESULT r) { if (FAILED(r)) throw Fail(L"The cover image could not be read or converted. Try a PNG or JPG."); }
+static IWICImagingFactory *imaging() {  // one for each thread that asks
+    static thread_local Com<IWICImagingFactory> f;
+    if (!f.p) {
+        CoInitializeEx(nullptr, COINIT_MULTITHREADED);  // in the window's thread it is an apartment already
+        good(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&f)));
+    }
+    return f;
+}
+static Image load_image(const fs::path &file) {
+    Com<IWICBitmapDecoder> decoder;
+    Com<IWICBitmapFrameDecode> frame;
+    Com<IWICFormatConverter> convert;
+    good(imaging()->CreateDecoderFromFilename(file.c_str(), nullptr, GENERIC_READ, WICDecodeMetadataCacheOnDemand, &decoder));
+    good(decoder->GetFrame(0, &frame));
+    good(imaging()->CreateFormatConverter(&convert));
+    good(convert->Initialize(frame, GUID_WICPixelFormat32bppBGRA, WICBitmapDitherTypeNone, nullptr, 0, WICBitmapPaletteTypeCustom));
+    Image i;
+    good(convert->GetSize(&i.w, &i.h));
+    if (i.w < 16 || i.h < 16 || i.w > 16384 || i.h > 16384) good(E_FAIL);
+    i.px.resize((std::size_t)i.w * i.h);
+    good(convert->CopyPixels(nullptr, i.w * 4, (UINT)(i.px.size() * 4), reinterpret_cast<BYTE *>(i.px.data())));
+    for (std::uint32_t &p : i.px) p |= 0xFF000000u;
+    return i;
+}
+// a cubic filter in both directions, sharp or (soft) smooth without steps however large it gets
+static Image scaled(const Image &from, WICRect part, UINT w, UINT h, bool soft = false) {
+    const auto curve = [soft](float x) {
+        x = std::fabs(x);
+        if (x >= 2) return 0.f;
+        const float b = soft ? 1.f : 0.f, c = soft ? 0.f : .5f;
+        return (x < 1 ? (12 - 9 * b - 6 * c) * x * x * x + (-18 + 12 * b + 6 * c) * x * x + 6 - 2 * b
+                      : (-b - 6 * c) * x * x * x + (6 * b + 30 * c) * x * x + (-12 * b - 48 * c) * x + 8 * b + 24 * c) / 6;
+    };
+    struct Tap { int first; std::vector<float> weight; };
+    const auto taps = [&](int size, UINT to) {
+        std::vector<Tap> all(to);
+        const float ratio = (float)size / to, wide = std::max(1.f, ratio);
+        for (UINT i = 0; i < to; ++i) {
+            const float middle = (i + .5f) * ratio - .5f;
+            Tap &t = all[i];
+            t.first = (int)std::ceil(middle - 2 * wide);
+            float sum = 0;
+            for (int k = t.first; k <= middle + 2 * wide; ++k) t.weight.push_back(curve((k - middle) / wide)), sum += t.weight.back();
+            for (float &v : t.weight) v /= sum;
+        }
+        return all;
+    };
+    const std::vector<Tap> across = taps(part.Width, w), down = taps(part.Height, h);
+    std::vector<float> half((std::size_t)w * part.Height * 3);
+    Image out{w, h, std::vector<std::uint32_t>((std::size_t)w * h)};
+    const auto rows = [](UINT count, auto work) {  // on all cores
+        std::atomic<UINT> next{0};
+        std::vector<std::thread> threads;
+        for (unsigned t = 0; t < std::max(1u, std::thread::hardware_concurrency()); ++t) threads.emplace_back([&] { for (UINT y; (y = next++) < count;) work(y); });
+        for (std::thread &t : threads) t.join();
+    };
+    rows(part.Height, [&](UINT y) {
+        const std::uint32_t *line = &from.px[(std::size_t)(part.Y + y) * from.w + part.X];
+        float *to = &half[(std::size_t)y * w * 3];
+        for (UINT x = 0; x < w; ++x, to += 3)
+            for (std::size_t k = 0; k < across[x].weight.size(); ++k) {
+                const std::uint32_t p = line[std::clamp(across[x].first + (int)k, 0, (int)part.Width - 1)];
+                for (int c = 0; c < 3; ++c) to[c] += (p >> (8 * c) & 255) * across[x].weight[k];
+            }
+    });
+    rows(h, [&](UINT y) {
+        std::vector<float> sum((std::size_t)w * 3);
+        for (std::size_t k = 0; k < down[y].weight.size(); ++k) {
+            const float *line = &half[(std::size_t)std::clamp(down[y].first + (int)k, 0, (int)part.Height - 1) * w * 3], f = down[y].weight[k];
+            for (std::size_t x = 0; x < sum.size(); ++x) sum[x] += line[x] * f;
+        }
+        for (UINT x = 0; x < w; ++x) {
+            std::uint32_t v = 0xFF000000u;
+            for (int c = 0; c < 3; ++c) v |= (std::uint32_t)std::clamp((int)(sum[x * 3 + c] + .5f), 0, 255) << (8 * c);
+            out.px[(std::size_t)y * w + x] = v;
+        }
+    });
+    return out;
+}
+// the largest part with that shape; of a tall picture it is a little above the middle, where the title and the faces are
+static WICRect part_of(const Image &i, double shape) {
+    WICRect r{0, 0, (INT)i.w, (INT)i.h};
+    if ((double)i.w / i.h > shape) r.Width = std::max(1, (INT)(i.h * shape)), r.X = (i.w - r.Width) / 2;
+    else r.Height = std::max(1, (INT)(i.w / shape)), r.Y = (INT)((i.h - r.Height) * .4);
+    return r;
+}
+static Image cover_icon(const Image &i, UINT size) { return scaled(i, part_of(i, 1), size, size); }
+// 16:9: a wide picture fills it; a tall one stands at the right, over a dark, blurred copy of itself
+static Image cover_wide(const Image &i, UINT w, UINT h) {
+    const double shape = (double)i.w / i.h;
+    if (shape > 1.45) return scaled(i, part_of(i, (double)w / h), w, h);
+    const Image tiny = scaled(i, part_of(i, (double)w / h), 24, 14);
+    Image out = scaled(tiny, {0, 0, 24, 14}, w, h, true);
+    const UINT cw = std::min(w, (UINT)(h * shape));
+    const Image c = scaled(i, {0, 0, (INT)i.w, (INT)i.h}, cw, h);
+    const UINT x0 = w - cw, fade = cw / 4;
+    for (UINT y = 0; y < h; ++y)
+        for (UINT x = 0; x < w; ++x) {
+            std::uint32_t &p = out.px[(std::size_t)y * w + x];
+            const std::uint32_t f = x < x0 ? 0 : c.px[(std::size_t)y * cw + x - x0];
+            float a = x < x0 ? 0 : std::min(1.f, (float)(x - x0) / fade);
+            a = a * a * (3 - 2 * a);
+            std::uint32_t v = 0xFF000000u;
+            for (int s = 0; s < 24; s += 8) v |= (std::uint32_t)((p >> s & 255) * .55f * (1 - a) + (f >> s & 255) * a) << s;
+            p = v;
+        }
+    return out;
+}
+static void write_png(const Image &i, const fs::path &file) {
+    Com<IWICStream> stream;
+    Com<IWICBitmapEncoder> encoder;
+    Com<IWICBitmapFrameEncode> frame;
+    good(imaging()->CreateStream(&stream));
+    good(stream->InitializeFromFilename(file.c_str(), GENERIC_WRITE));
+    good(imaging()->CreateEncoder(GUID_ContainerFormatPng, nullptr, &encoder));
+    good(encoder->Initialize(stream, WICBitmapEncoderNoCache));
+    good(encoder->CreateNewFrame(&frame, nullptr));
+    good(frame->Initialize(nullptr));
+    good(frame->SetSize(i.w, i.h));
+    WICPixelFormatGUID format = GUID_WICPixelFormat32bppBGRA;
+    good(frame->SetPixelFormat(&format));
+    if (!IsEqualGUID(format, GUID_WICPixelFormat32bppBGRA)) good(E_FAIL);
+    good(frame->WritePixels(i.h, i.w * 4, (UINT)(i.px.size() * 4), reinterpret_cast<BYTE *>(const_cast<std::uint32_t *>(i.px.data()))));
+    good(frame->Commit());
+    good(encoder->Commit());
+}
+// BC7, mode 6 only: one line of colours with 16 steps for each 4 x 4 block
+static void bc7_block(const std::uint32_t (&px)[16], std::uint8_t *out) {
+    float c[16][3], mean[3] = {};
+    for (int i = 0; i < 16; ++i) for (int k = 0; k < 3; ++k) mean[k] += (c[i][k] = (float)(px[i] >> (16 - 8 * k) & 255)) / 16;
+    float m[3][3] = {}, axis[3] = {1, 1, 1};
+    for (auto &p : c) for (int a = 0; a < 3; ++a) for (int b = 0; b < 3; ++b) m[a][b] += (p[a] - mean[a]) * (p[b] - mean[b]);
+    for (int step = 0; step < 8; ++step) {  // the direction the colours spread in
+        float n[3], length = 0;
+        for (int a = 0; a < 3; ++a) n[a] = m[a][0] * axis[0] + m[a][1] * axis[1] + m[a][2] * axis[2], length = std::max(length, std::fabs(n[a]));
+        if (length < 1e-6f) break;
+        for (int a = 0; a < 3; ++a) axis[a] = n[a] / length;
+    }
+    const float square = axis[0] * axis[0] + axis[1] * axis[1] + axis[2] * axis[2];
+    float low = 1e9f, high = -1e9f, at[16];
+    for (int i = 0; i < 16; ++i) {
+        at[i] = ((c[i][0] - mean[0]) * axis[0] + (c[i][1] - mean[1]) * axis[1] + (c[i][2] - mean[2]) * axis[2]) / square;
+        low = std::min(low, at[i]), high = std::max(high, at[i]);
+    }
+    int e[2][3];
+    for (int k = 0; k < 3; ++k) e[0][k] = std::clamp((int)((mean[k] + axis[k] * low) / 2), 0, 127), e[1][k] = std::clamp((int)((mean[k] + axis[k] * high) / 2), 0, 127);
+    static const int weights[16] = {0, 4, 9, 13, 17, 21, 26, 30, 34, 38, 43, 47, 51, 55, 60, 64};
+    int index[16];
+    for (int i = 0; i < 16; ++i) {
+        int best = 1 << 30;
+        for (int j = 0; j < 16; ++j) {
+            int error = 0;
+            for (int k = 0; k < 3; ++k) {
+                const int d = (((e[0][k] * 2 + 1) * (64 - weights[j]) + (e[1][k] * 2 + 1) * weights[j] + 32) >> 6) - (int)c[i][k];
+                error += d * d;
+            }
+            if (error < best) best = error, index[i] = j;
+        }
+    }
+    if (index[0] > 7) {  // the first index has one bit less
+        std::swap(e[0], e[1]);
+        for (int &i : index) i = 15 - i;
+    }
+    std::uint64_t bits[2] = {};
+    int n = 0;
+    const auto put = [&](std::uint64_t v, int count) { for (int i = 0; i < count; ++i, ++n) bits[n >> 6] |= (v >> i & 1) << (n & 63); };
+    put(64, 7);
+    for (int k = 0; k < 3; ++k) put(e[0][k], 7), put(e[1][k], 7);
+    put(127, 7), put(127, 7), put(1, 1), put(1, 1);
+    for (int i = 0; i < 16; ++i) put(index[i], i ? 4 : 3);
+    std::memcpy(out, bits, 16);
+}
+// `file` is the project's own picture: its header says the size and the format the console wants, the colours are replaced
+static void write_dds(const Image &i, const fs::path &file) {
+    Bytes d = read_file(file);
+    const UINT bw = i.w / 4, bh = i.h / 4;
+    if (d.size() != 148 + (std::size_t)bw * bh * 16) throw Fail(L"The title's picture has another size than expected.");
+    std::atomic<UINT> next{0};
+    std::vector<std::thread> threads;
+    for (unsigned t = 0; t < std::max(1u, std::thread::hardware_concurrency()); ++t)
+        threads.emplace_back([&] {
+            for (UINT y; (y = next++) < bh;)
+                for (UINT x = 0; x < bw; ++x) {
+                    std::uint32_t px[16];
+                    for (int k = 0; k < 16; ++k) px[k] = i.px[(std::size_t)(y * 4 + k / 4) * i.w + x * 4 + k % 4];
+                    bc7_block(px, &d[148 + ((std::size_t)y * bw + x) * 16]);
+                }
+        });
+    for (std::thread &t : threads) t.join();
+    write_file(file, d.data(), d.size());
+}
+
 // ---------------------------------------------------------------- the build
 static void copy_with_progress(const fs::path &from, const fs::path &to, int first, int last) {
     struct State { int first, last; } state{first, last};
@@ -241,6 +451,7 @@ static fs::path build(const Settings &s) {
     fs::create_directories(work / L"gen"), fs::create_directories(work / L"vu1"), fs::create_directories(work / L"vu0"), fs::create_directories(work / L"obj");
 
     g_stage = 2;
+    if (!s.cover.empty()) load_image(s.cover);  // a picture that cannot be read is noticed before the long part
     say(L"2/6  Translating the game's code to C++…");
     g_percent = 3;
     for (unsigned i = 0; i < std::size(recipe::kImages); ++i) {
@@ -333,6 +544,14 @@ static fs::path build(const Settings &s) {
     g_stage = 5;
     say(L"5/6  Copying the title's files and the disc image…");
     copy_tree(tools / L"title", partial);
+    if (!s.cover.empty()) {
+        say(L"     Making the icon and the backgrounds from " + s.cover.filename().wstring());
+        const Image cover = load_image(s.cover);
+        write_png(cover_icon(cover, 512), partial / L"sce_sys" / L"icon0.png");
+        const Image picture = cover_wide(cover, 3840, 2160);
+        write_dds(picture, partial / L"sce_sys" / L"pic0.dds");
+        write_dds(picture, partial / L"sce_sys" / L"pic1.dds");
+    }
     write_file(partial / L"gamedata" / name, elf.data(), elf.size());
     static const char *const kLanguages[] = {"", "en", "fr", "es", "de", "it"};
     std::string launch = "{data}/" + program + "\n--disc\n{data}/disc.iso\n--window\n--fullscreen\n--no-record\n--game-dir\n{data}\n--memcard\n{user}/memcard.ps2\n--quick-dir\n{user}\n--language\n" + kLanguages[std::clamp(s.language, 1, 5)] + "\n";
@@ -340,11 +559,13 @@ static fs::path build(const Settings &s) {
     write_text(partial / L"gamedata" / L"launch.txt", launch);
     write_text(partial / L"gamedata" / L"entries.txt", entries);
     const auto n = [](int v) { return std::to_string(v); };
+    std::string pad;
+    for (int i = 0; i < 16; ++i) pad += std::string("AB_PAD_") + kPad[i] + "=" + kPad[s.pad[i]] + "\n";
     write_text(partial / L"userdata" / L"settings.ini", "# Altered Beast on PS5. The settings screen on the console changes these; they can be edited by hand too.\n"
         "PS2_SCALE=" + n(s.scale) + "\nAB_VSYNC=" + n(s.present) + "\nAB_FXAA=" + n(s.fxaa) + "\nAB_ANISOTROPY=" + n(s.aniso) + "\nAB_SHARPEN=" + n(s.sharpen) +
         "\nAB_BRIGHTNESS=" + n(s.brightness) + "\nAB_CONTRAST=" + n(s.contrast) + "\nAB_SATURATION=" + n(s.saturation) + "\nAB_VOLUME=" + n(s.volume) +
         "\nAB_CAMERA_SPEED=" + n(s.cam_speed) + "\nAB_CAMERA_INVERT_UP_DOWN=" + n(s.invert_v) + "\nAB_CAMERA_INVERT_LEFT_RIGHT=" + n(s.invert_h) +
-        "\nAB_SHOW_SETTINGS_AT_START=" + n(s.show) + "\nAB_MENU_LANGUAGE=auto\nAB_MENU_BUTTONS=l3+r3\n");
+        "\nAB_CAMERA_DEAD_ZONE=" + n(s.dead_zone) + "\nAB_VIBRATION=" + n(s.vibration) + "\nAB_SHOW_SETTINGS_AT_START=" + n(s.show) + "\nAB_MENU_LANGUAGE=auto\nAB_MENU_BUTTONS=" + kCombos[s.combo] + "\n" + pad);
     copy_with_progress(s.iso, partial / L"gamedata" / L"disc.iso", 86, 98);
 
     say(L"6/6  Verifying…");
@@ -358,7 +579,7 @@ static fs::path build(const Settings &s) {
 }
 
 // ---------------------------------------------------------------- the window: everything is drawn here with Direct2D, sixty times a second while it moves
-enum Page { P_files, P_settings, P_build, P_tutorial, P_count };
+enum Page { P_files, P_cover, P_graphics, P_controls, P_camera, P_general, P_build, P_tutorial, P_count };  // the steps in their order, then the tutorial
 struct Rect { float x, y, w, h; bool has(float a, float b) const { return a >= x && a < x + w && b >= y && b < y + h; } };
 struct Col { float r, g, b; };
 constexpr Col kBack{.063f, .043f, .075f}, kSide{.085f, .057f, .098f}, kCard{.135f, .095f, .145f}, kOver{.19f, .135f, .195f}, kLine{.27f, .19f, .27f}, kText{.95f, .91f, .88f},
@@ -374,6 +595,7 @@ static ID2D1SolidColorBrush *g_brush;
 static float g_dpi = 1;
 static Settings g_set;
 static Page g_page = P_files;
+static int g_reached = P_files;  // the steps are opened one after the other: the folder can only be made after all of them were seen
 static float g_page_in = 1;  // 0 to 1: the page slides in
 static int g_page_step = 1;
 static double g_now = 0;
@@ -462,7 +684,7 @@ static Act press(Rect r, bool usable = true) {
     if (over) g_hot = true;
     const bool focus = usable && g_focus == id;
     if (focus) stroke({r.x - 3, r.y - 3, r.w + 6, r.h + 6}, 13, kGold, .8f, 1.5f);
-    return {(over && g_click) || (focus && g_enter), over, focus, ease(1000 + id + g_page * 1000, over ? 1.f : 0.f)};
+    return {(over && g_click) || (focus && g_enter), over, focus, ease(100000 + id + g_page * 1000, over ? 1.f : 0.f)};
 }
 static float mx(float x, float w) { return kLangRtl[g_lang] ? kW - x - w : x; }  // Arabic and Urdu: the whole window is mirrored
 static Rect at(float x, float y, float w, float h) { return {mx(x, w), y, w, h}; }
@@ -471,7 +693,7 @@ static void toggle(int label, bool &v, float x, float y, float w) {
     const Rect r = at(x, y, w, 40);
     const Act a = press(r);
     if (a.click) v = !v;
-    const float k = ease(5000 + g_next, v ? 1.f : 0.f, 18);
+    const float k = ease(5000 + g_page * 300 + g_next, v ? 1.f : 0.f, 18);
     fill(r, 10, mix(kCard, kOver, a.hot));
     words(tr(label), at(x + 14, y, w - 84, 40), 14, kText);
     const Rect s = at(x + w - 58, y + 9, 44, 22);
@@ -491,7 +713,7 @@ static void slider(int label, int &v, int low, int high, int step, const wchar_t
         v = low + (int)std::lround(t * (high - low) / step) * step;
     }
     if (a.focus && g_key) v = std::clamp(v + g_key * step, low, high);
-    const float k = ease(5000 + id, (float)(v - low) / (high - low), 26), from = kLangRtl[g_lang] ? 1 - k : k;
+    const float k = ease(5000 + g_page * 300 + id, (float)(v - low) / (high - low), 26), from = kLangRtl[g_lang] ? 1 - k : k;
     fill(r, 10, mix(kCard, kOver, a.hot));
     words(tr(label), at(x + 14, y, w * .47f - 26, 40), 14, kText);
     fill(b, 2, kLine);
@@ -528,14 +750,22 @@ static void go(Page p) {
     if (p == g_page) return;
     g_page_step = p > g_page ? 1 : -1, g_page = p, g_page_in = 0, g_open_list = 0, g_focus = 0;
 }
-static fs::path pick(bool folder) {
+// a cover.jpg (or .png and so on) beside the builder or beside the disc image is taken by itself
+static void find_cover(const fs::path &folder) {
+    if (!g_set.cover.empty() || folder.empty()) return;
+    std::error_code e;
+    for (const wchar_t *kind : {L"jpg", L"png", L"jpeg", L"webp", L"bmp"})
+        if (const fs::path p = folder / (std::wstring(L"cover.") + kind); fs::is_regular_file(p, e)) { g_set.cover = p; return; }
+}
+static fs::path pick(int what) {  // 0 the disc image, 1 a folder, 2 a picture
+    const bool folder = what == 1;
     IFileDialog *d = nullptr;
     fs::path out;
     if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&d)))) return out;
     if (folder) d->SetOptions(FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM);
     else {
-        const COMDLG_FILTERSPEC types[] = {{L"PS2 (*.iso)", L"*.iso"}};
-        d->SetFileTypes(1, types);
+        const COMDLG_FILTERSPEC types[] = {{L"PS2 (*.iso)", L"*.iso"}, {L"PNG, JPG, BMP, WebP", L"*.png;*.jpg;*.jpeg;*.bmp;*.webp"}};
+        d->SetFileTypes(1, types + (what == 2));
     }
     IShellItem *item = nullptr;
     PWSTR path = nullptr;
@@ -551,6 +781,7 @@ static void start_build() {
     if (g_busy) return;
     if (!iso_ok()) { note(tr(T_b_need_iso)); go(P_files); return; }
     if (!out_ok()) { note(tr(T_b_need_out)); go(P_files); return; }
+    if (g_reached < P_build) return;
     if (g_worker.joinable()) g_worker.join();
     g_busy = true, g_cancel = false, g_percent = 0, g_stage = 0, g_result = 0, g_shown = 0, g_began = g_now;
     g_lines.clear(), g_error.clear();
@@ -600,7 +831,11 @@ static void scenery() {
 }
 static void icon(int which, float x, float y, Col c) {
     if (which == P_files) { stroke({x - 8, y - 6, 16, 13}, 2.5f, c, 1, 1.7f); line(x - 8, y - 2, x + 8, y - 2, c, 1.7f); }
-    if (which == P_settings) for (int i = -1; i < 2; ++i) line(x - 8, y + i * 6, x + 8, y + i * 6, c, 1.7f), circle(x + (i == 0 ? 4.f : -4.f), y + i * 6, 3, c);
+    if (which == P_cover) { stroke({x - 8, y - 8, 16, 16}, 2.5f, c, 1, 1.7f), circle(x + 3, y - 3, 1.8f, c); line(x - 7, y + 5, x - 2, y - 1, c, 1.7f), line(x - 2, y - 1, x + 3, y + 5, c, 1.7f); }
+    if (which == P_graphics) { stroke({x - 9, y - 7, 18, 12}, 2, c, 1, 1.7f); line(x - 4, y + 9, x + 4, y + 9, c, 1.7f); }
+    if (which == P_controls) { stroke({x - 10, y - 6, 20, 12}, 6, c, 1, 1.7f); line(x - 7, y, x - 2, y, c, 1.6f), line(x - 4.5f, y - 2.5f, x - 4.5f, y + 2.5f, c, 1.6f); circle(x + 3, y + 1.5f, 1.5f, c), circle(x + 6, y - 1.5f, 1.5f, c); }
+    if (which == P_camera) { stroke({x - 9, y - 5, 18, 12}, 3, c, 1, 1.7f), stroke({x - 3.5f, y - 2.5f, 7, 7}, 3.5f, c, 1, 1.5f); line(x - 3, y - 8, x + 3, y - 8, c, 1.7f); }
+    if (which == P_general) for (int i = -1; i < 2; ++i) line(x - 8, y + i * 6, x + 8, y + i * 6, c, 1.7f), circle(x + (i == 0 ? 4.f : -4.f), y + i * 6, 3, c);
     if (which == P_build) { line(x - 5, y - 7, x + 7, y, c, 2), line(x + 7, y, x - 5, y + 7, c, 2), line(x - 5, y + 7, x - 5, y - 7, c, 2); }
     if (which == P_tutorial) { stroke({x - 8, y - 8, 16, 16}, 8, c, 1, 1.7f); line(x, y - 1, x, y + 4, c, 2); circle(x, y - 4, 1.4f, c); }
 }
@@ -610,17 +845,18 @@ static void sidebar() {
     moon(mx(50, 0), 56, 24, 1);
     words(L"PROJECT", at(88, 34, 140, 18), 11, kSoft, 0, true);
     words(L"Altered Beast", at(88, 50, 142, 26), 18, kGold, 0, true);
-    static const int names[] = {T_b_files, T_b_settings, T_b_build, T_b_tutorial};
+    static const int names[] = {T_b_files, T_b_cover_short, T_graphics, T_controls, T_camera, T_general, T_b_build, T_b_tutorial};
     const float mark = ease(1, (float)g_page, 16);
     fill(at(14, 118 + mark * 52, kSideW - 28, 44), 11, kGold, .16f);
     fill(at(14, 128 + mark * 52, 4, 24), 2, kGold);
     for (int i = 0; i < P_count; ++i) {
-        const Act a = press(at(14, 118 + i * 52.f, kSideW - 28, 44));
+        const bool can = i <= g_reached || i == P_tutorial;
+        const Act a = press(at(14, 118 + i * 52.f, kSideW - 28, 44), can);
         if (a.click) go((Page)i);
-        const Col c = g_page == i ? kGold : mix(kSoft, kText, a.hot);
+        const Col c = g_page == i ? kGold : can ? mix(kSoft, kText, a.hot) : kLine;
         icon(i, mx(42, 0), 140 + i * 52.f, c);
         words(tr(names[i]), at(66, 118 + i * 52.f, kSideW - 100, 44), 15, c, 0, g_page == i);
-        const bool done = i == P_files && iso_ok() && out_ok();
+        const bool done = i < g_reached && i < P_build && (i != P_files || (iso_ok() && out_ok()));
         if (done) circle(mx(kSideW - 32, 0), 140 + i * 52.f, 4, kGreen);
         if (i == P_build && g_busy) circle(mx(kSideW - 32, 0), 140 + i * 52.f, 4 + (float)std::sin(g_now * 6), kGold);
     }
@@ -638,6 +874,16 @@ static void sidebar() {
 static void title(const wchar_t *text, float x) {
     words(text, at(x, 34, 700, 44), 30, kText, 0, true);
     fill(at(x, 80, 54, 4), 2, kGold);
+}
+// the two buttons under each step
+static void steps(float x, float w, bool ready = true) {
+    if (g_page > P_files && button(tr(T_b_back), at(x + w - 390, 590, 150, 50), false)) go((Page)(g_page - 1));
+    if (button(tr(T_b_next), at(x + w - 230, 590, 230, 50), true)) {
+        if (!ready) { note(tr(iso_ok() ? T_b_need_out : T_b_need_iso)); return; }
+        g_reached = std::max(g_reached, (int)g_page + 1);
+        go((Page)(g_page + 1));
+    }
+    for (int i = 0; i <= P_build; ++i) fill(at(x + i * 22, 612, i == g_page ? 16.f : 8.f, 6), 3, i <= g_reached ? kGold : kLine, i == g_page ? 1 : .6f);
 }
 static void page_files(float x, float w) {
     title(tr(T_b_files), x);
@@ -662,39 +908,129 @@ static void page_files(float x, float w) {
     for (int i = 0; i < 2; ++i) line(cx + 14 * std::cos(turn + i * 3.14159f), cy + 14 * std::sin(turn + i * 3.14159f), cx + 29 * std::cos(turn + i * 3.14159f), cy + 29 * std::sin(turn + i * 3.14159f), kText, 3, .35f);
     words(ok ? g_set.iso.filename().wstring() : tr(T_b_iso), {d.x + 24, d.y + 134, d.w - 48, 30}, 18, ok ? kGreen : kText, 1, true);
     words(ok ? g_set.iso.parent_path().wstring() : tr(T_b_drop), {d.x + 24, d.y + 164, d.w - 48, 24}, 13, kSoft, 1);
-    if (a.click) if (const fs::path p = pick(false); !p.empty()) g_set.iso = p;
+    if (a.click) if (const fs::path p = pick(0); !p.empty()) g_set.iso = p, find_cover(p.parent_path());
     words(tr(T_b_output), at(x, 370, w, 24), 15, kText, 0, true);
     const Rect o = at(x, 400, w - 140, 46);
     fill(o, 12, kCard, .95f);
     words(g_set.out.empty() ? L"PPSA91988" : (g_set.out / L"PPSA91988").wstring(), at(x + 16, 400, w - 172, 46), 14, out_ok() ? kText : kSoft);
-    if (button(tr(T_b_browse), at(x + w - 128, 400, 128, 46), false)) if (const fs::path p = pick(true); !p.empty()) g_set.out = p;
+    if (button(tr(T_b_browse), at(x + w - 128, 400, 128, 46), false)) if (const fs::path p = pick(1); !p.empty()) g_set.out = p;
     words(tr(T_b_legal), at(x, 474, w, 60), 12, kSoft, 0, false, true);
-    if (button(tr(T_b_settings), at(x + w - 230, 590, 230, 50), true)) go(P_settings);
+    steps(x, w, iso_ok() && out_ok());
 }
-static void page_settings(float x, float w) {
-    title(tr(T_b_settings), x);
-    const float g = 16, cw = (w - g) / 2, r = x + cw + g;
-    const std::vector<std::wstring> scales{L"1x", L"2x", L"3x ~1080p", L"4x", L"5x", L"6x ~4K", L"7x", L"8x"};
-    words(tr(T_graphics), at(x, 104, cw, 26), 15, kGold, 0, true);
-    choice(tr(T_resolution), g_set.scale, scales, x, 134, cw);
-    choice(tr(T_vsync), g_set.present, {tr(T_vsync_on), tr(T_vsync_low), tr(T_vsync_off)}, x, 180, cw);
-    choice(tr(T_aniso), g_set.aniso, {tr(T_off), L"2x", L"4x", L"8x", L"16x"}, x, 226, cw);
-    toggle(T_b_wide, g_set.wide, x, 272, cw);
-    toggle(T_fxaa, g_set.fxaa, x, 318, cw);
-    slider(T_sharpen, g_set.sharpen, 0, 100, 5, L"", x, 364, cw);
-    slider(T_brightness, g_set.brightness, 5, 100, 5, L"", x, 410, cw);
-    slider(T_contrast, g_set.contrast, 5, 100, 5, L"", x, 456, cw);
-    slider(T_saturation, g_set.saturation, 5, 100, 5, L"", x, 502, cw);
-    words(tr(T_camera), at(r, 104, cw, 26), 15, kGold, 0, true);
-    slider(T_cam_speed, g_set.cam_speed, 25, 200, 5, L"%", r, 134, cw);
-    toggle(T_invert_v, g_set.invert_v, r, 180, cw);
-    toggle(T_invert_h, g_set.invert_h, r, 226, cw);
-    words(tr(T_general), at(r, 282, cw, 26), 15, kGold, 0, true);
-    choice(tr(T_b_game_language), g_set.language, {L"English", L"Fran\u00E7ais", L"Espa\u00F1ol", L"Deutsch", L"Italiano"}, r, 312, cw);
-    slider(T_volume, g_set.volume, 0, 100, 5, L"%", r, 358, cw);
-    toggle(T_b_start_menu, g_set.show, r, 404, cw);
-    words(std::wstring(tr(T_combo_info)) + L" L3 + R3", at(r + 14, 450, cw - 28, 44), 13, kSoft, 0, false, true);
-    if (button(tr(T_b_build), at(x + w - 230, 590, 230, 50), true)) go(P_build);
+static struct Preview {  // the cover as the console will show it
+    fs::path of = L"?";
+    ID2D1HwndRenderTarget *target = nullptr;
+    ID2D1Bitmap *square = nullptr, *wide = nullptr;
+} g_preview;
+static ID2D1Bitmap *bitmap(const Image &i) {
+    ID2D1Bitmap *b = nullptr;
+    D2D1_BITMAP_PROPERTIES p{};
+    p.pixelFormat = {DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_IGNORE}, p.dpiX = p.dpiY = 96;
+    g_rt->CreateBitmap({i.w, i.h}, i.px.data(), i.w * 4, &p, &b);
+    return b;
+}
+static void preview() {
+    if (g_preview.of == g_set.cover && g_preview.target == g_rt) return;
+    if (g_preview.target == g_rt) drop(g_preview.square), drop(g_preview.wide);
+    g_preview = {g_set.cover, g_rt, nullptr, nullptr};
+    try {
+        const Image i = load_image(g_set.cover.empty() ? kit() / L"title" / L"sce_sys" / L"icon0.png" : g_set.cover);
+        g_preview.square = bitmap(cover_icon(i, 260));
+        if (!g_set.cover.empty()) g_preview.wide = bitmap(cover_wide(i, 464, 260));
+    } catch (const Fail &f) {
+        if (!g_set.cover.empty()) note(f.text), g_set.cover.clear(), g_preview.of = L"?";
+    }
+}
+static void picture(ID2D1Bitmap *b, Rect r, float a) {
+    if (!b) return;
+    const D2D1_RECT_F to{r.x, r.y, r.x + r.w, r.y + r.h};
+    g_rt->DrawBitmap(b, &to, a, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, nullptr);
+}
+static void page_cover(float x, float w) {
+    title(tr(T_b_cover), x);
+    words(tr(T_b_cover_info), at(x, 94, w, 40), 14, kSoft, 0, false, true);
+    preview();
+    const Rect c = at(x, 146, w, 306);
+    const Act a = press(c);
+    fill(c, 20, mix(kCard, kOver, a.hot), .92f);
+    const float lift = 3 * a.hot;
+    const bool own = g_preview.wide;  // the project's own art shows its icon alone
+    const Rect icon = at(own ? x + 22 : x + (w - 260) / 2, 169 - lift, 260, 260), back = at(x + w - 22 - 420, 187 - lift, 420, 236);
+    fill({icon.x - 4, icon.y + 4, icon.w + 8, icon.h + 6}, 14, {0, 0, 0}, .4f);
+    if (own) fill({back.x - 4, back.y + 4, back.w + 8, back.h + 6}, 14, {0, 0, 0}, .4f);
+    picture(g_preview.square, icon, 1), picture(g_preview.wide, back, 1);
+    stroke(icon, 6, mix(kLine, kGold, a.hot), 1, 2);
+    if (own) stroke(back, 6, mix(kLine, kGold, a.hot), 1, 2);
+    if (a.click) if (const fs::path p = pick(2); !p.empty()) g_set.cover = p;
+    const Rect n = at(x, 468, w - 290, 46);
+    fill(n, 12, kCard, .95f);
+    words(g_set.cover.empty() ? L"Project Altered Beast" : g_set.cover.filename().wstring(), at(x + 16, 468, w - 322, 46), 14, g_set.cover.empty() ? kSoft : kGreen);
+    if (button(tr(T_b_browse), at(x + w - 278, 468, 133, 46), false)) if (const fs::path p = pick(2); !p.empty()) g_set.cover = p;
+    if (button(tr(T_defaults), at(x + w - 133, 468, 133, 46), false, !g_set.cover.empty(), 13)) g_set.cover.clear();
+    steps(x, w);
+}
+static void page_graphics(float x, float w) {
+    title(tr(T_graphics), x);
+    choice(tr(T_resolution), g_set.scale, {L"1x", L"2x", L"3x  ~1080p", L"4x", L"5x", L"6x  ~4K", L"7x", L"8x"}, x, 108, w);
+    choice(tr(T_vsync), g_set.present, {tr(T_vsync_on), tr(T_vsync_low), tr(T_vsync_off)}, x, 158, w);
+    choice(tr(T_aniso), g_set.aniso, {tr(T_off), L"2x", L"4x", L"8x", L"16x"}, x, 208, w);
+    toggle(T_b_wide, g_set.wide, x, 258, w);
+    toggle(T_fxaa, g_set.fxaa, x, 308, w);
+    slider(T_sharpen, g_set.sharpen, 0, 100, 5, L"", x, 358, w);
+    slider(T_brightness, g_set.brightness, 5, 100, 5, L"", x, 408, w);
+    slider(T_contrast, g_set.contrast, 5, 100, 5, L"", x, 458, w);
+    slider(T_saturation, g_set.saturation, 5, 100, 5, L"", x, 508, w);
+    steps(x, w);
+}
+static std::wstring pad_name(int i) {
+    static const int keys[] = {T_cross, T_circle, T_square, T_triangle};
+    static const int ways[] = {T_up, T_down, T_left, T_right};
+    static const wchar_t *const names[] = {L"L1", L"R1", L"L2", L"R2", L"L3", L"R3"};
+    static const wchar_t *const signs[] = {L"\u2715  ", L"\u25CB  ", L"\u25A1  ", L"\u25B3  "};
+    if (i < 4) return signs[i] + std::wstring(tr(keys[i]));
+    if (i < 10) return names[i - 4];
+    return i < 14 ? tr(ways[i - 10]) : i == 14 ? L"Touchpad" : L"Options";
+}
+static void page_controls(float x, float w) {
+    title(tr(T_controls), x);
+    const float g = 16, cw = (w - g) / 2;
+    words(L"PS2  \u2192  PS5", at(x + w - 200, 34, 200, 44), 15, kSoft, 2, true);
+    std::vector<std::wstring> all;
+    for (int i = 0; i < 16; ++i) all.push_back(pad_name(i));
+    static int before[16];
+    static bool known = false;
+    if (known) for (int i = 0; i < 16; ++i)  // a button chosen twice: the other one takes the old one, so none is lost
+        if (g_set.pad[i] != before[i]) for (int k = 0; k < 16; ++k) if (k != i && g_set.pad[k] == g_set.pad[i]) { g_set.pad[k] = before[i]; break; }
+    std::copy(g_set.pad, g_set.pad + 16, before), known = true;
+    for (int i = 0; i < 16; ++i) choice(i == 14 ? L"Select" : i == 15 ? L"Start" : all[i], g_set.pad[i], all, x + (i / 8) * (cw + g), 104 + (i % 8) * 46.f, cw);
+    choice(tr(T_menu_combo), g_set.combo, {L"L3 + R3", L"L1 + R1 + L3", L"L1 + R1 + R3", L"L1 + R1 + Touchpad", L"L2 + R2 + Touchpad", L"Touchpad + Options"}, x, 482, w);
+    bool same = true;
+    for (int i = 0; i < 16; ++i) same &= g_set.pad[i] == i;
+    if (button(tr(T_defaults), at(x + 160, 590, 190, 50), false, !same || g_set.combo, 13)) { for (int i = 0; i < 16; ++i) g_set.pad[i] = before[i] = i; g_set.combo = 0; }
+    steps(x, w);
+}
+static void page_camera(float x, float w) {
+    title(tr(T_camera), x);
+    slider(T_cam_speed, g_set.cam_speed, 25, 200, 5, L"%", x, 108, w);
+    toggle(T_invert_v, g_set.invert_v, x, 158, w);
+    toggle(T_invert_h, g_set.invert_h, x, 208, w);
+    slider(T_dead_zone, g_set.dead_zone, 0, 40, 2, L"%", x, 258, w);
+    toggle(T_vibration, g_set.vibration, x, 308, w);
+    // a stick that shows what the settings do
+    const float cx = x + w / 2, cy = 462, t = (float)g_now * 1.4f, sx = std::sin(t), sy = std::sin(t * 1.7f), gain = std::min(1.f, g_set.cam_speed / 100.f);
+    for (const float side : {-1.f, 1.f}) stroke({cx + side * 120 - 66, cy - 66, 132, 132}, 66, kLine, 1, 2);
+    line(cx - 26, cy, cx + 26, cy, kSoft, 2), line(cx + 26, cy, cx + 17, cy - 7, kSoft, 2), line(cx + 26, cy, cx + 17, cy + 7, kSoft, 2);
+    circle(cx - 120, cy, 66.f * g_set.dead_zone / 100, kRed, .25f);
+    circle(cx - 120 + sx * 44, cy + sy * 44, 17, kSoft);
+    circle(cx + 120 + sx * 44 * gain * (g_set.invert_h ? -1 : 1), cy + sy * 44 * gain * (g_set.invert_v ? -1 : 1), 17, kGold);
+    steps(x, w);
+}
+static void page_general(float x, float w) {
+    title(tr(T_general), x);
+    choice(tr(T_b_game_language), g_set.language, {L"English", L"Fran\u00E7ais", L"Espa\u00F1ol", L"Deutsch", L"Italiano"}, x, 108, w);
+    slider(T_volume, g_set.volume, 0, 100, 5, L"%", x, 158, w);
+    toggle(T_b_start_menu, g_set.show, x, 208, w);
+    steps(x, w);
 }
 static void page_build(float x, float w) {
     title(tr(T_b_build), x);
@@ -721,7 +1057,7 @@ static void page_build(float x, float w) {
     if (!busy && !result) moon(cx, cy, 62, 1);
     else words(result == 1 ? L"\u2713" : result == 2 ? L"!" : std::to_wstring((int)(g_shown + .5f)) + L"%", {cx - 90, cy - 45, 180, 90}, 46, rc, 1, true);
     // the steps
-    static const int steps[] = {T_b_checking, T_b_translating, T_b_compiling, T_b_linking, T_b_copying};
+    static const int stages[] = {T_b_checking, T_b_translating, T_b_compiling, T_b_linking, T_b_copying};
     for (int i = 0; i < 5; ++i) {
         const float y = 136 + i * 46.f;
         const int s = g_stage;
@@ -730,7 +1066,7 @@ static void page_build(float x, float w) {
         if (now) circle(mx(x + 330, 0), y + 20, 13 + 2 * (float)std::sin(g_now * 5), kGold, .25f);
         circle(mx(x + 330, 0), y + 20, 9, done || now ? kGold : kLine);
         words(done ? L"\u2713" : std::to_wstring(i + 1), {mx(x + 330, 0) - 12, y + 8, 24, 24}, 11, done || now ? kDark : kSoft, 1, true);
-        words(tr(steps[i]), at(x + 356, y, w - 356, 40), 15, now ? kGold : done ? kText : kSoft, 0, now);
+        words(tr(stages[i]), at(x + 356, y, w - 356, 40), 15, now ? kGold : done ? kText : kSoft, 0, now);
     }
     // the log's end; before the start, what is about to be done
     const Rect l = at(x, 392, w, 176);
@@ -761,8 +1097,9 @@ static void page_build(float x, float w) {
         if (button(tr(T_b_cancel), at(x + w - 200, 590, 200, 50), false)) g_cancel = true, TerminateJobObject(g_job, 1);
     } else {
         if (button(tr(T_b_create), at(x + w - 330, 590, 330, 50), true)) start_build();
+        if (!result && button(tr(T_b_back), at(x + w - 500, 590, 150, 50), false)) go(P_general);
         if (result == 1 && button(tr(T_b_open_folder), at(x, 590, 200, 50), false)) ShellExecuteW(g_main, L"open", g_made.parent_path().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
-        if (result == 1 && button(tr(T_b_tutorial), at(x + 212, 590, 160, 50), false)) go(P_tutorial);
+        if (result == 1 && button(tr(T_b_tutorial), at(x + 212, 590, 130, 50), false)) go(P_tutorial);
     }
 }
 static void page_tutorial(float x, float w) {
@@ -772,7 +1109,7 @@ static void page_tutorial(float x, float w) {
         const float in = std::clamp(g_page_in * 2.2f - i * .2f, 0.f, 1.f), y = 104 + i * 79.f + (1 - in) * 26;
         const Rect r = at(x, y, w, 70);
         const bool over = r.has(g_mx, g_my) && !g_open_list;
-        const float hot = ease(7000 + i, over ? 1.f : 0.f);
+        const float hot = ease(90000 + i, over ? 1.f : 0.f);
         fill(r, 14, mix(kCard, kOver, hot), .95f * in);
         circle(mx(x + 38, 0), y + 35, 18 + 2 * hot, kGold, in);
         words(std::to_wstring(i + 1), {mx(x + 38, 0) - 18, y + 17, 36, 36}, 17, kDark, 1, true, false, in);
@@ -826,7 +1163,11 @@ static void frame() {
     scenery();
     const float e = 1 - (1 - g_page_in) * (1 - g_page_in) * (1 - g_page_in), slide = (1 - e) * 46 * g_page_step, x = kSideW + 40 + slide, w = kW - kSideW - 80;
     if (g_page == P_files) page_files(x, w);
-    if (g_page == P_settings) page_settings(x, w);
+    if (g_page == P_cover) page_cover(x, w);
+    if (g_page == P_graphics) page_graphics(x, w);
+    if (g_page == P_controls) page_controls(x, w);
+    if (g_page == P_camera) page_camera(x, w);
+    if (g_page == P_general) page_general(x, w);
     if (g_page == P_build) page_build(x, w);
     if (g_page == P_tutorial) page_tutorial(x, w);
     if (e < 1) fill(at(kSideW, 0, kW - kSideW, kH), 0, kBack, 1 - e);
@@ -866,9 +1207,15 @@ static LRESULT CALLBACK proc(HWND w, UINT m, WPARAM a, LPARAM b) {
     case WM_DROPFILES: {
         wchar_t p[32768];
         std::error_code e;
-        if (DragQueryFileW((HDROP)a, 0, p, 32768)) (fs::is_directory(p, e) ? g_set.out : g_set.iso) = p;
+        if (DragQueryFileW((HDROP)a, 0, p, 32768)) {
+            std::wstring kind = fs::path(p).extension().wstring();
+            for (wchar_t &c : kind) c = towlower(c);
+            const bool picture = kind == L".png" || kind == L".jpg" || kind == L".jpeg" || kind == L".bmp" || kind == L".webp";
+            (picture ? g_set.cover : fs::is_directory(p, e) ? g_set.out : g_set.iso) = p;
+            if (!picture) find_cover(g_set.iso.parent_path()), go(P_files);
+            else if (g_reached >= P_cover) go(P_cover);
+        }
         DragFinish((HDROP)a);
-        go(P_files);
         return 0;
     }
     case WM_DPICHANGED: {
@@ -925,7 +1272,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
         g_console = true, g_lang = 0;
         Settings s;
         s.iso = argv[2], s.out = argv[3];
-        for (int i = 4; i < argc; ++i) if (!std::wcscmp(argv[i], L"--no-widescreen")) s.wide = false; else if (!std::wcscmp(argv[i], L"--objects") && i + 1 < argc) s.objects = argv[i + 1];
+        for (int i = 4; i < argc; ++i) if (!std::wcscmp(argv[i], L"--no-widescreen")) s.wide = false; else if (!std::wcscmp(argv[i], L"--objects") && i + 1 < argc) s.objects = argv[i + 1]; else if (!std::wcscmp(argv[i], L"--cover") && i + 1 < argc) s.cover = argv[i + 1];
         try { build(s); return 0; }
         catch (const Fail &f) { say(L"ERROR: " + f.text); }
         catch (const std::exception &e) { say(L"ERROR: " + wide(e.what())); }
@@ -933,10 +1280,13 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
     }
     for (int i = 1; i + 1 < argc; ++i) {  // for the pictures in the README: --language xx --page n --iso file --out folder
         if (!std::wcscmp(argv[i], L"--language")) for (int l = 0; l < kLangCount; ++l) if (!std::wcscmp(argv[i + 1], kLangCodes[l])) g_lang = l;
-        if (!std::wcscmp(argv[i], L"--page")) g_page = (Page)std::clamp(_wtoi(argv[i + 1]), 0, P_count - 1);
+        if (!std::wcscmp(argv[i], L"--page")) g_page = (Page)std::clamp(_wtoi(argv[i + 1]), 0, P_count - 1), g_reached = g_page == P_tutorial ? P_files : g_page;
         if (!std::wcscmp(argv[i], L"--iso")) g_set.iso = argv[i + 1];
         if (!std::wcscmp(argv[i], L"--out")) g_set.out = argv[i + 1];
+        if (!std::wcscmp(argv[i], L"--cover")) g_set.cover = argv[i + 1];
     }
+    find_cover(kit().parent_path());
+    find_cover(g_set.iso.parent_path());
     // in the window the lists' places are kept, not the values
     g_set.scale = 3, g_set.aniso = 4, g_set.language = 0;
     static const wchar_t *const game[] = {L"en", L"fr", L"es", L"de", L"it"};

@@ -207,6 +207,9 @@ using namespace ps2::gs::pcsx2;
 // loads (VKShaderCache.cpp opens it), null: none.
 const char* ps2_shaderc_library()
 {
+#ifdef ORBIS_VULKAN
+	return "linked"; // PS5: it is part of the program (ps5/ps5_shaderc.cpp, VKShaderCache.cpp), there is no library to look for
+#endif
 	for (const char* name : {"libshaderc_shared.so.1", "libshaderc.so.1", "libshaderc_shared.so"})
 	{
 		if (void* library = dlopen(name, RTLD_LAZY))
