@@ -31,8 +31,9 @@ public:
 	int Mode() const { return m_mode; }
 
 	// `drawn`: the game wrote the picture in this refresh. The picture may still be the same one: that is measured and learned.
+	// `scene`: the same picture without the status display and the menus, if there is one. Only the scene is moved, and they are put over it.
 	// Returns 0 when it cannot work (no memory): present as without frame generation.
-	std::uint32_t Push(VkCommandBuffer cmd, VkImageView picture, std::uint32_t width, std::uint32_t height, bool drawn);
+	std::uint32_t Push(VkCommandBuffer cmd, VkImageView picture, std::uint32_t width, std::uint32_t height, bool drawn, VkImageView scene = VK_NULL_HANDLE);
 	bool Wants(std::uint32_t i) const { return m_phase[i & 1] < 0.999f; }
 	float Phase(std::uint32_t i) const { return m_phase[i & 1]; }
 	void Generate(VkCommandBuffer cmd, std::uint32_t i, VkImageView out);
@@ -56,7 +57,7 @@ private:
 	void FreePictures();
 	void Run(VkCommandBuffer cmd, Pass pass, const Bind& bind, Constants c, std::uint32_t w, std::uint32_t h);
 	void Barrier(VkCommandBuffer cmd);
-	void Take(VkCommandBuffer cmd, VkImageView picture);  // picture -> the current one's copy and pyramid
+	void Take(VkCommandBuffer cmd, VkImageView picture, VkImageView scene);  // picture -> the current one's copy and pyramid
 	void Motion(VkCommandBuffer cmd);
 	void ReadRing();
 
@@ -71,8 +72,10 @@ private:
 	std::array<Picture, 2> m_picture{}; // m_now = cur, the other one = prev
 	std::array<std::array<Image, LEVELS>, 2> m_field{}; // F, B
 	std::array<Image, 2> m_smooth{};
+	Image m_full; // the current picture with the status display and the menus on it; m_picture's are without them when the game gave both
 	Image m_near, m_front, m_select, m_display, m_probe; // m_probe: level 0 of a picture that is only compared
 	Buffer m_stats, m_ring;
+	bool m_apart = false; // the current picture came with its scene
 	bool m_fresh = false; // the images were just made: their layout is still undefined
 
 	int m_mode = 0;

@@ -281,7 +281,7 @@ void main()
 	const ivec2 p = ivec2(gl_GlobalInvocationID.xy);
 	if (any(greaterThanEqual(p, ivec2(size)))) return;
 	float found = 0.0;
-	if (st.movedBlocks * 3u > st.blocks)
+	if (arg.x == 0 && st.movedBlocks * 3u > st.blocks)
 		for (int i = 0; i < 9 && found == 0.0; i++)
 		{
 			const ivec2 q = p + (ivec2(i % 3, i / 3) - 1) * 2;
@@ -472,7 +472,8 @@ void main()
 	const ivec2 p = ivec2(gl_GlobalInvocationID.xy);
 	if (any(greaterThanEqual(p, ivec2(size)))) return;
 	const vec3 now = texelFetch(tex1, p, 0).rgb;
-	if (st.cut != 0u) { imageStore(outColor, p, vec4(now, 1.0)); return; }
+	const vec3 full = texelFetch(tex4, p, 0).rgb;
+	if (st.cut != 0u) { imageStore(outColor, p, vec4(full, 1.0)); return; }
 	const vec3 was = texelFetch(tex0, p, 0).rgb;
 	const vec2 uv = (vec2(p) + 0.5) / size, cells = vec2(textureSize(tex2, 0));
 	const vec2 at = uv * cells - 0.5, f = fract(at);
@@ -505,6 +506,13 @@ void main()
 	}
 	vec3 c = sum / weight;
 	if (same && still > 0.2) c = now;
+	if (arg.x != 0)
+	{
+		// what the status display and the menus did to the picture: their faint parts are added, the rest is taken as it is
+		const vec3 over = full - now;
+		const float much = max(abs(over.r), max(abs(over.g), abs(over.b)));
+		if (much > 0.006) c = mix(clamp(c + over, 0.0, 1.0), full, smoothstep(0.03, 0.12, much));
+	}
 	imageStore(outColor, p, vec4(c, 1.0));
 }
 #endif

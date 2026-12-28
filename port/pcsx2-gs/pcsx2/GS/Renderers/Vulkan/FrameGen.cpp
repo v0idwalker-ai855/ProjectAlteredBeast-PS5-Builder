@@ -149,7 +149,7 @@ void FrameGen::FreePictures()
 	for (auto& f : m_field)
 		for (Image& i : f)
 			Free(i);
-	Free(m_smooth[0]), Free(m_smooth[1]), Free(m_near), Free(m_front), Free(m_select), Free(m_display), Free(m_probe);
+	Free(m_smooth[0]), Free(m_smooth[1]), Free(m_near), Free(m_front), Free(m_select), Free(m_display), Free(m_probe), Free(m_full);
 	m_w = m_h = 0;
 	Reset();
 }
@@ -171,6 +171,7 @@ bool FrameGen::Resize(std::uint32_t w, std::uint32_t h)
 		ok = ok && Make(i, up(lw, 4), up(lh, 4), VK_FORMAT_R16G16B16A16_SFLOAT);
 	for (Picture& p : m_picture)
 		ok = ok && Make(p.color, w, h, VK_FORMAT_R8G8B8A8_UNORM);
+	ok = ok && Make(m_full, w, h, VK_FORMAT_R8G8B8A8_UNORM);
 	for (int l = 0; ok && l < LEVELS; l++, lw = std::max(lw / 2, 8u), lh = std::max(lh / 2, 8u))
 		for (int k = 0; k < 2; k++)
 			ok = ok && Make(m_picture[k].luma[l], lw, lh, VK_FORMAT_R32_SFLOAT) && Make(m_field[k][l], up(lw, 4), up(lh, 4), VK_FORMAT_R16G16B16A16_SFLOAT);
@@ -245,11 +246,18 @@ void FrameGen::ReadRing()
 		}
 }
 
-void FrameGen::Take(VkCommandBuffer cmd, VkImageView picture)
+void FrameGen::Take(VkCommandBuffer cmd, VkImageView picture, VkImageView scene)
 {
 	Picture& p = m_picture[m_now];
+	m_apart = scene != VK_NULL_HANDLE;
+	if (m_apart)
+	{
+		Bind f{};
+		f.tex[0] = picture, f.color = m_full.view;
+		Run(cmd, COPY, f, {}, m_w, m_h);
+	}
 	Bind b{};
-	b.tex[0] = picture, b.color = p.color.view;
+	b.tex[0] = m_apart ? scene : picture, b.color = p.color.view;
 	Run(cmd, COPY, b, {}, m_w, m_h);
 	// level 0 was made for the comparison (m_probe): it becomes this picture's
 	std::swap(p.luma[0], m_probe);
@@ -297,12 +305,14 @@ void FrameGen::Motion(VkCommandBuffer cmd)
 	Barrier(cmd);
 	Bind d{};
 	d.tex[0] = prev.luma[0].view, d.tex[1] = cur.luma[0].view, d.tex[2] = m_smooth[0].view, d.luma = m_display.view;
-	Run(cmd, DISPLAY, d, {}, m_display.w, m_display.h);
+	Constants still{};
+	still.arg[0] = m_apart; // nothing to look for then
+	Run(cmd, DISPLAY, d, still, m_display.w, m_display.h);
 	Barrier(cmd);
 	m_motion = true, m_done = -1.0f;
 }
 
-std::uint32_t FrameGen::Push(VkCommandBuffer cmd, VkImageView picture, std::uint32_t width, std::uint32_t height, bool drawn)
+std::uint32_t FrameGen::Push(VkCommandBuffer cmd, VkImageView picture, std::uint32_t width, std::uint32_t height, bool drawn, VkImageView scene)
 {
 	m_phase = {1.0f, 1.0f};
 	if (!m_mode || !Ready())
@@ -328,7 +338,7 @@ std::uint32_t FrameGen::Push(VkCommandBuffer cmd, VkImageView picture, std::uint
 		}
 		for (const auto& f : m_field)
 			for (const Image& i : f) add(i);
-		for (const Image* i : {&m_smooth[0], &m_smooth[1], &m_near, &m_front, &m_select, &m_display, &m_probe}) add(*i);
+		for (const Image* i : {&m_smooth[0], &m_smooth[1], &m_near, &m_front, &m_select, &m_display, &m_probe, &m_full}) add(*i);
 		vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, n, all.data());
 	}
 
@@ -339,7 +349,7 @@ std::uint32_t FrameGen::Push(VkCommandBuffer cmd, VkImageView picture, std::uint
 	if (drawn)
 	{
 		Bind b{};
-		b.tex[0] = picture, b.luma = m_probe.view;
+		b.tex[0] = scene != VK_NULL_HANDLE ? scene : picture, b.luma = m_probe.view;
 		Constants c{};
 		c.arg[0] = static_cast<std::int32_t>(std::min(up(m_box, 2), 3u)); // each sample is the middle of four pixels
 		Run(cmd, LUMA, b, c, m_probe.w, m_probe.h);
@@ -378,7 +388,7 @@ std::uint32_t FrameGen::Push(VkCommandBuffer cmd, VkImageView picture, std::uint
 		}
 		m_age = 0;
 		m_now ^= 1;
-		Take(cmd, picture);
+		Take(cmd, picture, scene);
 		Barrier(cmd);
 		m_held = std::min(m_held + 1, 2);
 		m_motion = false, m_done = -1.0f;
@@ -427,6 +437,7 @@ void FrameGen::Generate(VkCommandBuffer cmd, std::uint32_t i, VkImageView out)
 		m_done = t;
 	}
 	Bind b{};
-	b.tex[0] = prev.color.view, b.tex[1] = cur.color.view, b.tex[2] = m_select.view, b.tex[3] = m_display.view, b.color = out;
+	b.tex[0] = prev.color.view, b.tex[1] = cur.color.view, b.tex[2] = m_select.view, b.tex[3] = m_display.view, b.tex[4] = (m_apart ? m_full : cur.color).view, b.color = out;
+	c.arg[0] = m_apart;
 	Run(cmd, SYNTH, b, c, m_w, m_h);
 }

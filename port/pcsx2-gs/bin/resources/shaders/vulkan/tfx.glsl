@@ -539,6 +539,8 @@ void main()
 #define PS_FBA 0
 #define PS_FBMASK 0
 #define PS_LTF 1
+#define PS_AB_UI 0
+#define PS_AB_TEX 0
 #define PS_TCOFFSETHACK 0
 #define PS_SHUFFLE 0
 #define PS_SHUFFLE_SAME 0
@@ -850,7 +852,111 @@ vec4 sample_c_af(vec2 uv, float uv_w)
 }
 #endif
 
+#if PS_AB_UI || PS_AB_TEX
+void ui_direction(inout vec2 dir, inout float len, float w, float a, float b, float c, float d, float e)
+{
+	vec2 g = vec2(d - b, e - a);
+	float lx = clamp(abs(g.x) / max(max(abs(d - c), abs(c - b)), 1.0 / 32768.0), 0.0, 1.0);
+	float ly = clamp(abs(g.y) / max(max(abs(e - c), abs(c - a)), 1.0 / 32768.0), 0.0, 1.0);
+	dir += g * w;
+	len += (lx * lx + ly * ly) * w;
+}
+#endif
+
+#if PS_AB_TEX
+// A texture seen from so close that its texels are larger than the screen's pixels: enlarged along its edges as FSR 1 does with a picture, and
+// given a fine grain where it has some structure itself, which stays on the surface. Elsewhere the texture is read as before.
+float tex_key(vec4 c) { return dot(c, vec4(0.299, 0.587, 0.114, 0.5)); }
+
+float tex_hash(vec2 p)
+{
+	vec3 q = fract(vec3(p.xyx) * 0.1031);
+	q += dot(q, q.yzx + 33.33);
+	return fract((q.x + q.y) * q.z);
+}
+
+float tex_grain(vec2 p)
+{
+	vec2 i = floor(p), f = p - i;
+	f = f * f * (3.0 - 2.0 * f);
+	return mix(mix(tex_hash(i), tex_hash(i + vec2(1.0, 0.0)), f.x), mix(tex_hash(i + vec2(0.0, 1.0)), tex_hash(i + vec2(1.0, 1.0)), f.x), f.y) - 0.5;
+}
+
+vec4 sample_near(vec2 uv, vec4 plain, vec2 size, float magnify)
+{
+	vec2 at = uv * size - 0.5, f = fract(at), px = 1.0 / size, base = (floor(at) + 0.5) * px;
+	vec4 t[16];
+	float k[16];
+	for (int i = 0; i < 16; i++)
+	{
+		if (i == 0 || i == 3 || i == 12 || i == 15) continue;
+		t[i] = textureLod(Texture, base + (vec2(i & 3, i >> 2) - 1.0) * px, 0.0);
+		k[i] = tex_key(t[i]);
+	}
+	vec2 dir = vec2(0.0);
+	float len = 0.0;
+	ui_direction(dir, len, (1.0 - f.x) * (1.0 - f.y), k[1], k[4], k[5], k[6], k[9]);
+	ui_direction(dir, len, f.x * (1.0 - f.y), k[2], k[5], k[6], k[7], k[10]);
+	ui_direction(dir, len, (1.0 - f.x) * f.y, k[5], k[8], k[9], k[10], k[13]);
+	ui_direction(dir, len, f.x * f.y, k[6], k[9], k[10], k[11], k[14]);
+	float d2 = dot(dir, dir);
+	dir = d2 < 1.0 / 32768.0 ? vec2(1.0, 0.0) : dir * inversesqrt(d2);
+	len *= 0.5;
+	len *= len;
+	float stretch = 1.0 / max(abs(dir.x), abs(dir.y));
+	vec2 len2 = vec2(1.0 + (stretch - 1.0) * len, 1.0 - 0.5 * len);
+	float lob = 0.5 - 0.29 * len, clp = 1.0 / lob, weight = 0.0;
+	vec4 sum = vec4(0.0), lo = vec4(1.0), hi = vec4(0.0), mean = vec4(0.0);
+	for (int i = 0; i < 16; i++)
+	{
+		if (i == 0 || i == 3 || i == 12 || i == 15) continue;
+		vec2 off = vec2(i & 3, i >> 2) - 1.0 - f;
+		vec2 v = vec2(dot(off, dir), dot(off, vec2(-dir.y, dir.x))) * len2;
+		float r = min(dot(v, v), clp), wB = 0.4 * r - 1.0, wA = lob * r - 1.0;
+		float w = (25.0 / 16.0 * wB * wB - 9.0 / 16.0) * wA * wA;
+		sum += t[i] * w;
+		weight += w;
+		lo = min(lo, t[i]);
+		hi = max(hi, t[i]);
+		mean += t[i] / 12.0;
+	}
+	vec4 c = sum / weight;
+	c.rgb += (c.rgb - mean.rgb) * 0.45;
+	c = clamp(c, lo, hi);
+	float uneven = dot(hi.rgb - lo.rgb, vec3(0.299, 0.587, 0.114));
+	vec2 q = at * 3.0;
+	float grain = tex_grain(q) * smoothstep(1.5, 4.0, magnify) + 0.6 * tex_grain(q * 2.3 + 17.0) * smoothstep(3.5, 8.0, magnify);
+	c.rgb = max(c.rgb * (1.0 + grain * 0.32 * smoothstep(0.02, 0.12, uneven)), 0.0);
+	return mix(plain, c, smoothstep(1.1, 1.8, magnify));
+}
+#endif
+
+vec4 sample_c_plain(vec2 uv);
+
 vec4 sample_c(vec2 uv)
+{
+#if PS_AB_TEX && !PS_TEX_IS_FB && !PS_REGION_RECT
+	vec4 plain = sample_c_plain(uv);
+	vec2 at = uv;
+	#if PS_ADJS
+		at.x = (at.x - STRange.x) * STRange.z;
+	#else
+		at.x *= STScale.x;
+	#endif
+	#if PS_ADJT
+		at.y = (at.y - STRange.y) * STRange.w;
+	#else
+		at.y *= STScale.y;
+	#endif
+	vec2 size = vec2(textureSize(Texture, 0));
+	float magnify = 1.0 / max(max(length(dFdx(at) * size), length(dFdy(at) * size)), 0.02);
+	return magnify > 1.1 ? sample_near(at, plain, size, magnify) : plain;
+#else
+	return sample_c_plain(uv);
+#endif
+}
+
+vec4 sample_c_plain(vec2 uv)
 {
 #if PS_TEX_IS_FB
 	return sample_from_rt();
@@ -1253,8 +1359,82 @@ vec4 fetch_gXbY(ivec2 xy)
 	#endif
 }
 
+#if PS_AB_UI
+// The menus' letters and signs are a few dozen texels large. They are enlarged along their edges (the kernel of FSR 1's EASU, on the texture),
+// and the edges, by then as wide as a texel, are made about two of the screen's pixels wide.
+float ui_key(vec4 c) { return c.a * (0.4 + dot(c.rgb, vec3(0.299, 0.587, 0.114))); }
+
+vec4 sample_ui(vec2 st)
+{
+	vec2 size = WH.zw, at = st * size - 0.5, f = fract(at);
+	vec2 base = (floor(at) + 0.5) / size, px = 1.0 / size;
+	vec4 t[16];
+	float k[16];
+	for (int y = 0; y < 4; y += 2)
+		for (int x = 0; x < 4; x += 2)
+		{
+			vec2 p = base + vec2(x - 1, y - 1) * px;
+			mat4 q = sample_4c(clamp_wrap_uv(vec4(p, p + px)));
+			t[y * 4 + x] = q[0]; t[y * 4 + x + 1] = q[1]; t[y * 4 + x + 4] = q[2]; t[y * 4 + x + 5] = q[3];
+		}
+	for (int i = 0; i < 16; i++)
+	{
+		k[i] = ui_key(t[i]);
+		t[i].rgb *= t[i].a + 1.0 / 1024.0; // a clear texel's colour must not show in the edge
+	}
+	vec2 dir = vec2(0.0);
+	float len = 0.0;
+	ui_direction(dir, len, (1.0 - f.x) * (1.0 - f.y), k[1], k[4], k[5], k[6], k[9]);
+	ui_direction(dir, len, f.x * (1.0 - f.y), k[2], k[5], k[6], k[7], k[10]);
+	ui_direction(dir, len, (1.0 - f.x) * f.y, k[5], k[8], k[9], k[10], k[13]);
+	ui_direction(dir, len, f.x * f.y, k[6], k[9], k[10], k[11], k[14]);
+	float d2 = dot(dir, dir);
+	dir = d2 < 1.0 / 32768.0 ? vec2(1.0, 0.0) : dir * inversesqrt(d2);
+	len *= 0.5;
+	len *= len;
+	float stretch = 1.0 / max(abs(dir.x), abs(dir.y));
+	vec2 len2 = vec2(1.0 + (stretch - 1.0) * len, 1.0 - 0.5 * len);
+	float lob = 0.5 - 0.29 * len, clp = 1.0 / lob, weight = 0.0, wide = 0.0;
+	vec4 sum = vec4(0.0), mean = vec4(0.0);
+	for (int i = 0; i < 16; i++)
+	{
+		vec2 off = vec2(i & 3, i >> 2) - 1.0 - f;
+		float g = exp(-dot(off, off) * 0.85);
+		mean += t[i] * g;
+		wide += g;
+		if (i == 0 || i == 3 || i == 12 || i == 15) continue;
+		vec2 v = vec2(dot(off, dir), dot(off, vec2(-dir.y, dir.x))) * len2;
+		float r = min(dot(v, v), clp), wB = 0.4 * r - 1.0, wA = lob * r - 1.0;
+		float w = (25.0 / 16.0 * wB * wB - 9.0 / 16.0) * wA * wA;
+		sum += t[i] * w;
+		weight += w;
+	}
+	vec4 lo = min(min(t[5], t[6]), min(t[9], t[10])), hi = max(max(t[5], t[6]), max(t[9], t[10]));
+	vec4 c = clamp(sum / weight, lo, hi);
+	mean /= wide;
+	float magnify = 1.0 / max(max(length(dFdx(at)), length(dFdy(at))), 0.05);
+	// The outline: where the softened letter passes half of what is around it. Softening first takes the steps out of slanted strokes.
+	vec4 low = t[0], high = t[0];
+	for (int i = 1; i < 16; i++) { low = min(low, t[i]); high = max(high, t[i]); }
+	float shown = clamp(magnify - 1.0, 0.0, 1.0);
+	float middle = mix(low.a, high.a, 0.47);
+	float shape = clamp(middle + (mix(c.a, mean.a, 0.6) - middle) * clamp(0.75 * magnify, 1.0, 5.0), low.a, high.a);
+	float alpha = mix(c.a, shape, smoothstep(0.10, 0.30, high.a - low.a) * shown);
+	// The colours inside keep their own form: only a little steeper, around what is there on average
+	vec3 colour = clamp(mean.rgb + (c.rgb - mean.rgb) * mix(1.0, 1.7, shown), lo.rgb, hi.rgb) / (c.a + 1.0 / 1024.0);
+	return vec4(clamp(colour, 0.0, 1.0), alpha);
+}
+#endif
+
 vec4 sample_color(vec2 st)
 {
+#if PS_AB_UI
+	#if PS_TCOFFSETHACK
+	st += TC_OffsetHack.xy;
+	#endif
+	return trunc(sample_ui(st) * 255.0f + 0.5f);
+#endif
+
 	#if PS_TCOFFSETHACK
 	st += TC_OffsetHack.xy;
 	#endif

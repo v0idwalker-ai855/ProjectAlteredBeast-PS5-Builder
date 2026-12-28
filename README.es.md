@@ -4,8 +4,9 @@ Crea **Altered Beast** (el juego de PlayStation 2 de 2005) como título homebrew
 
 *[Read in English](README.md)*
 
-> **Estado: inicial.** La versión 0.1.0 arranca y se juega en una PS5, pero lenta. La 0.2.0 quita la causa que medimos y añade las opciones de
-> imagen de más abajo. Pasa nuestras pruebas en PC con el juego real; su velocidad en la consola aún no está confirmada. Repórtala con tu registro.
+> **Estado: inicial.** Probado en una PS5 con firmware **14.23**, donde el juego arranca y se juega. No se ha probado en otros firmwares.
+> La 0.2.1 corrige el parpadeo que la generación de fotogramas dejaba en las barras, y da más nitidez a la imagen, los menús y las texturas.
+> Estos últimos cambios pasaron nuestras pruebas en PC y son nuevos en la consola: repórtalos con tu registro.
 
 ## ¿Qué es esto?
 
@@ -76,9 +77,10 @@ ahí están tus partidas y ajustes.
 | --- | --- |
 | Calidad | **Equilibrada** (4x, la inicial), Rendimiento (3x), Calidad (6x, cerca de 4K) o Ultra (8x). Si va lento, baja un nivel |
 | Reescalado | FSR 1 lleva la imagen a los 3840x2160 de la PS5. También se puede usar CAS o ninguno |
+| Suavizar menús y textos | Redibuja las letras, los iconos y las barras del juego siguiendo sus bordes, y da nitidez a las texturas vistas de cerca. Parte de las texturas originales: no reemplaza ninguna |
 | Relación de aspecto | 4:3, 16:9, 16:10, 21:9 o 32:9. Las anchas **muestran más escena**, no la estiran. Las barras y los menús del juego sí se ensanchan |
 | Llenar la pantalla | Para monitores ultrawide que estiran la señal 16:9 de la PS5: así la vista ancha queda con su forma correcta |
-| Generación de fotogramas | El juego dibuja 30 imágenes por segundo, como en PS2. Esto crea imágenes intermedias en la GPU para llegar a 60 o 120. Añade un poco de retraso (unos 17 a 25 ms) |
+| Generación de fotogramas | El juego dibuja 30 imágenes por segundo, como en PS2. Esto crea imágenes intermedias en la GPU para llegar a 60 o 120. Añade un poco de retraso (unos 17 a 25 ms). Las barras y los textos quedan fuera, así que no se mueven |
 | Salida a 120 Hz | Se usa si la pantalla la acepta; si no, 60 Hz. Se aplica al volver a abrir el juego |
 
 Un `userdata/settings.ini` antiguo conserva sus valores: vuelve a elegir la calidad después de actualizar.

@@ -798,6 +798,8 @@ struct alignas(16) GSHWDrawConfig
 				// ROVs
 				u32 rov_color : 1;
 				PS_ROV_DEPTH rov_depth : 2;
+				u32 ab_ui : 1; // letters and signs of the menus: enlarged along their edges (AB_SMOOTH_2D)
+				u32 ab_tex : 1; // the scene's textures: the same from close by
 			};
 
 			struct
@@ -908,6 +910,7 @@ struct alignas(16) GSHWDrawConfig
 			return rov_depth == PS_ROV_DEPTH::READ_WRITE;
 		}
 	};
+	static_assert(sizeof(PSSelector) == 16);
 	static_assert(sizeof(PSSelector) == 16, "PSSelector is 12 bytes");
 #pragma pack(pop)
 	struct PSSelectorHash
@@ -1714,6 +1717,15 @@ public:
 	/// The picture at the screen's resolution (AB_SETTINGS). False when there is nothing to do: the caller goes on as before.
 	/// Frame generation (Vulkan/FrameGen.h, g_frame_generation). Once per refresh, with the merged picture: how many pictures to present now.
 	virtual u32 FrameGenPush(GSTexture* tex, bool drawn) { return 1; }
+	/// The game is about to draw its display or a menu over the scene in `rt`: keep the scene as it is (once a picture).
+	void AbKeepScene(GSTexture* rt);
+	/// The game copies the finished picture into the shown buffer: what was kept belongs to that one.
+	void AbSceneShown();
+	int m_ab_shift = 0;                // how much lower than in its target the console shows the picture
+	int m_ab_scene_shift[2] = {};
+	GSVector2i m_ab_size{0, 0};        // of the pictures frame generation gets
+	GSTexture* m_ab_scene[2] = {};     // [0] the shown picture's, [1] the one being drawn
+	bool m_ab_scene_ready = false, m_ab_scene_kept = false;
 	/// The picture to present as number `index` of this refresh: `tex` itself or one made between the last two.
 	virtual GSTexture* FrameGenPicture(GSTexture* tex, u32 index) { return tex; }
 	bool Upscale(GSTexture*& tex, GSVector4i& src_rect, GSVector4& src_uv, GSVector4& draw_rect, const GSVector2i& native);
