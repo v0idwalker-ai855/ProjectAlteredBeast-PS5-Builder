@@ -84,3 +84,5 @@ Gambarmu sendiri untuk layar utama PS5. Jika kosong, gambar proyek yang dipakai.
 Lanjut
 Kembali
 Sampul
+Musik (opsional)
+Musik

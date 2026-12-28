@@ -45,15 +45,24 @@ end = ['lib/libps2runtime.a', 'lib/libps2gs.a', 'lib/libps2glsl.a', '--whole-arc
 PY
 # the translators and the ELF/SELF converter for Windows
 cx=("$win-g++" -std=c++20 -O2 -static -s)
-cl=(clang++-18 --target=$win -std=c++20 -O2 -static -s -w)  # their headers use Clang's builtins
+# Their headers use Clang's builtins. Thread-local storage has to be the emulated kind, as in the GCC runtime they are linked with: Clang's
+# default reads a slot of the system's that this program never asked for, which ends it on Windows (and by luck not in Wine).
+cl=(clang++-18 --target=$win -femulated-tls -std=c++20 -O2 -static -s -w)
 "${cl[@]}" -I"$root/port/runtime/include" "$root"/port/recomp/{main,r5900,elf,analysis,codegen,eerecomp_gen,snr2}.cpp -o "$kit/eerecomp.exe"
 "${cl[@]}" -I"$root/port/runtime/include" "$root"/port/recomp/{vurecomp,vurecomp_gen}.cpp -o "$kit/vurecomp.exe"
+at9=()  # the home screen's music: the encoder uses LibAtrac9's tables
+for f in "$R"/thirdparty/libatrac9/src/*.c; do o=$root/build/at9_$(basename "$f" .c).o; clang-18 --target=$win -femulated-tls -O2 -w -c "$f" -o "$o"; at9+=("$o"); done
+"${cl[@]}" "$R/tools/wav_to_at9/wav_to_at9.cpp" "${at9[@]}" -o "$kit/wav_to_at9.exe"
+mkdir -p "$out/licenses"; cp "$R/thirdparty/libatrac9/LICENSE" "$out/licenses/LibAtrac9.txt"
 python3 "$S/prospero/tools/build_native_tool.py" --reference "$R" --output "$root/build/ps5-native-tool.exe" --compiler "$root/scripts/mingw-static.sh"
 cp "$root/build/ps5-native-tool.exe" "$kit/"
 # the title's own files
 cp "$root"/ps5/sce_sys/{param.json,icon0.png,pic0.dds,pic1.dds} "$kit/title/sce_sys/"
 cp "$R/runtime/libc.prx" "$kit/title/sce_module/"
 "$win-windres" -I "$root/builder" "$root/builder/builder.rc" -o "$root/build/builder.res.o"
-"${cl[@]}" -municode -mwindows "$root/builder/builder.cpp" "$root/build/builder.res.o" -o "$out/ProjectAlteredBeast-PS5-Builder.exe" -ld2d1 -ldwrite -ldwmapi -lole32 -luuid -lshell32 -lbcrypt -lwindowscodecs
+"${cl[@]}" -municode -mwindows "$root/builder/builder.cpp" "$root/build/builder.res.o" -o "$out/ProjectAlteredBeast-PS5-Builder.exe" -ld2d1 -ldwrite -ldwmapi -lole32 -luuid -lshell32 -lbcrypt -lwinmm
+for f in "$out"/*.exe "$kit"/*.exe; do
+  if llvm-objdump-18 -d --no-show-raw-insn "$f" | grep -qE '%gs:(0x58|88)'; then echo "$f reads the system's thread-local slots" >&2; exit 1; fi
+done
 mkdir -p "$out/licenses"; cp "$root/LICENSE" "$out/"; cp "$root/CREDITS.md" "$out/"; cp "$S"/prospero/builder/Assets/licenses/* "$out/licenses/"
 du -sh "$out"

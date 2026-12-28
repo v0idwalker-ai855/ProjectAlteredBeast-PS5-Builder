@@ -84,3 +84,5 @@ Your own picture for the PS5 home screen. Without one, the project's art is used
 Next
 Back
 Cover
+Music (optional)
+Music

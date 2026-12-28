@@ -84,3 +84,5 @@ Sua própria imagem para a tela inicial do PS5. Sem ela, usa-se a arte do projet
 Avançar
 Voltar
 Capa
+Música (opcional)
+Música

@@ -84,3 +84,5 @@ Votre propre image pour l'écran d'accueil de la PS5. Sinon, celle du projet est
 Suivant
 Retour
 Couverture
+Musique (facultatif)
+Musique

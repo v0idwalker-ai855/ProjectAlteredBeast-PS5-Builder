@@ -16,7 +16,9 @@ ProjectAlteredBeast-PS5-Builder as a whole is under the GNU General Public Licen
 | [glslang](https://github.com/KhronosGroup/glslang) | Khronos Group and others | BSD, MIT, Apache-2.0 | Shader compiler |
 | [LLVM, Clang, LLD](https://llvm.org), [llvm-mingw](https://github.com/mstorsjo/llvm-mingw) | LLVM contributors, Martin Storsjö | Apache-2.0 with LLVM exceptions, ISC | The compiler in the release |
 | [SDL2](https://www.libsdl.org) | Sam Lantinga and contributors | zlib | Headers in `ps5/sdlinc`; the library itself is not used |
-| [stb_truetype](https://github.com/nothings/stb) | Sean Barrett | Public domain / MIT | Text on the console |
+| [stb](https://github.com/nothings/stb) | Sean Barrett | Public domain / MIT | Text on the console; pictures in the builder |
+| [dr_mp3](https://github.com/mackron/dr_libs) | David Reid | Public domain / MIT-0 | Music in the builder |
+| [LibAtrac9](https://github.com/Thealexbarney/LibAtrac9) | Alex Barney | MIT | Tables of the encoder for the home screen's music |
 | [Noto fonts](https://notofonts.github.io) | The Noto Project Authors, Adobe | SIL Open Font License 1.1 | Letters on the console (`ps5/text_data.inc`, cut down to the glyphs used) |
 
 What was changed in `port`: search for `__PROSPERO__`, `ORBIS_VULKAN` and `AB_SETTINGS`.

@@ -20,8 +20,9 @@ rights holder**. Names and trademarks belong to their owners and are used only t
 - The folder it creates contains your copy of the game. It is for your own use: **do not share it**, and do not share its `eboot.bin`.
 - Rules about backups and homebrew are different in each country. You are responsible for following the ones where you live.
 
-The icon and the backgrounds are original drawings, made by [`ps5/make_art.py`](ps5/make_art.py). The game's cover is not included. If you
-choose a picture of your own, it is converted on your PC and only goes into your folder: do not add it to this repository or to a release.
+The icon and the backgrounds are original drawings, made by [`ps5/make_art.py`](ps5/make_art.py). The game's cover and
+music are not included. A picture or music you choose is converted on your PC and only goes into your folder: do not add it to this repository
+or to a release.
 
 ## What you need
 
@@ -34,7 +35,8 @@ choose a picture of your own, it is converted on your PC and only goes into your
 1. Download the ZIP from **Releases** and extract **all of it**. Keep the `toolchain` folder beside the program.
 2. Open **ProjectAlteredBeast-PS5-Builder.exe**.
 3. **Files:** drop your `.iso` into the window and choose the output folder.
-4. **Cover:** the project's own art, or a picture of yours. A `cover.jpg` or `cover.png` beside the program or the `.iso` is taken by itself.
+4. **Cover:** the project's own art, or a picture of yours, and music of yours if you like. The music plays in the builder and on the PS5's home
+   screen while the game is selected. A `cover.jpg` or `.png` and a `music.mp3` or `.wav` beside the program or the `.iso` are taken by themselves.
 5. **Graphics, Controls, Camera, General:** the builder goes through every setting. Press **Next** on each page.
 6. **Build:** press **Create PS5 folder**. Your disc's program is translated and compiled on your PC, which takes several minutes.
 7. Copy the finished **PPSA91988** folder to **/data/homebrew/** on the PS5, with an FTP program for example.
