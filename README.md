@@ -7,22 +7,22 @@ Choose your settings on the PC, then create a complete **PPSA91988** folder read
 
 ![Files page](docs/screenshots/files.png)
 
-> **Status: early.** The builder and the title compile and pass the checks listed below. Console testing has just started, so expect
+> **Status: early.** The builder and the title compile and pass our tests on a PC. Console testing has just started, so expect
 > problems and please report them with your log.
 
 ## No game files, no affiliation
 
 This is an unofficial, non-commercial fan project. It is **not affiliated with, endorsed by or connected to SEGA, Sony or any other
-rights holder**. Names and trademarks belong to their owners and are used only to say which game this works with.
+rights holder**.
 
 - We only share code. **No game code, graphics, sound, disc image, BIOS or encryption key is included** in this repository or its releases.
 - **You need your own copy of the game.** The builder reads your disc image on your own PC and does not change it. Do not ask for one here.
 - The folder it creates contains your copy of the game. It is for your own use: **do not share it**, and do not share its `eboot.bin`.
-- Rules about backups and homebrew are different in each country. You are responsible for following the ones where you live.
 
-The icon and the backgrounds are original drawings, made by [`ps5/make_art.py`](ps5/make_art.py). The game's cover and
-music are not included. A picture or music you choose is converted on your PC and only goes into your folder: do not add it to this repository
-or to a release.
+Read [LEGAL.md](LEGAL.md) before you use or share this project. Rights holders will find there how to reach us.
+
+The icon and the backgrounds are original drawings, made by [`ps5/make_art.py`](ps5/make_art.py). The game's cover and music are not included.
+A picture or music you choose is converted on your PC and only goes into your folder: do not add it to this repository or to a release.
 
 ## What you need
 
@@ -30,20 +30,40 @@ or to a release.
 - Your own **Altered Beast for PS2, European edition (SLES-53024)**, dumped as an `.iso`. Other editions are not supported yet.
 - A PS5 homebrew setup that supports native titles, using [ShadowMountPlus](https://github.com/drakmor/shadowMountPlus).
 
-## Create your PS5 folder
+## Step by step
 
-1. Download the ZIP from **Releases** and extract **all of it**. Keep the `toolchain` folder beside the program.
-2. Open **ProjectAlteredBeast-PS5-Builder.exe**.
-3. **Files:** drop your `.iso` into the window and choose the output folder.
-4. **Cover:** the project's own art, or a picture of yours, and music of yours if you like. The music plays in the builder and on the PS5's home
-   screen while the game is selected. A `cover.jpg` or `.png` and a `music.mp3` or `.wav` beside the program or the `.iso` are taken by themselves.
-   On the PS5 a song longer than 85 seconds is cut there.
-5. **Graphics, Controls, Camera, General:** the builder goes through every setting. Press **Next** on each page.
-6. **Build:** press **Create PS5 folder**. Your disc's program is translated and compiled on your PC, which takes several minutes.
-7. Copy the finished **PPSA91988** folder to **/data/homebrew/** on the PS5, with an FTP program for example.
-8. Mount it with ShadowMountPlus. The game appears on the home screen.
+### 1. Prepare the builder
 
-The **Tutorial** page in the builder shows these steps too.
+1. Download `ProjectAlteredBeast-PS5-Builder.zip` from **Releases** and extract **all of it**. Keep the `toolchain` folder beside the program.
+2. Dump your own disc to an `.iso` file.
+3. Open **ProjectAlteredBeast-PS5-Builder.exe**. It uses your system's language; change it at the bottom left.
+
+### 2. Go through the pages
+
+| Page | What to do |
+| --- | --- |
+| Files | Drop your `.iso` into the window and choose the output folder |
+| Cover | Optional: a picture and music of your own, for the PS5's home screen |
+| Graphics, Controls, Camera, General | The settings the game starts with. You can change them later on the console |
+| Build | Press **Create PS5 folder**. Your disc's program is translated and compiled on your PC, which takes several minutes |
+
+A `cover.jpg` or `.png` and a `music.mp3` or `.wav` beside the program or the `.iso` are taken by themselves. On the PS5 a song longer than 85
+seconds is cut there.
+
+### 3. Copy it to the PS5
+
+1. Start an FTP server on the console and connect to it from your PC, with FileZilla for example.
+2. Copy the whole **PPSA91988** folder to **/data/homebrew/**.
+3. Mount it with ShadowMountPlus. The game appears on the home screen.
+
+### 4. Play
+
+The settings screen opens first. Close it to start the game. Hold **L3 + R3** to open it again while playing.
+
+### Update a title you already have
+
+Build the folder again and replace only `eboot.bin`, `sce_sys` and `gamedata`, without `gamedata/disc.iso`: it has not changed. Keep
+**userdata**, where your saves and settings are.
 
 ![Cover page](docs/screenshots/cover.png)
 
@@ -79,8 +99,20 @@ Except for English, no native speaker has checked them yet. Corrections are welc
 | userdata/memcard.ps2 | Your saves |
 | logs/game.log, logs/startup.log | Logs: attach both when you report a problem. If the title stops, a notification shows the last lines |
 
-When you update, keep **userdata**. If the title runs from a read-only image, `userdata` and `logs` are in `/data/homebrew/PPSA91988`.
+If the title runs from a read-only image, `userdata` and `logs` are in `/data/homebrew/PPSA91988`.
 The builder's own log is `%LOCALAPPDATA%\ProjectAlteredBeast-PS5-Builder\last-build.log`.
+
+## Problems
+
+| What happens | What to try |
+| --- | --- |
+| The builder does not accept the disc | Only the European edition, SLES-53024, works for now |
+| The build stops | Check the free space and that the whole ZIP was extracted. Look at `last-build.log` |
+| The builder closes with a box | Report it with a picture of the box |
+| The game closes on the PS5 | A notification shows the last lines of the log. Report it with `logs/game.log` and `logs/startup.log` |
+| The old cover or music is still there | Mount the title again with ShadowMountPlus |
+
+Open an **issue** to report a problem and say which console firmware you use. Never attach the disc image, `eboot.bin` or any other game file.
 
 ## How it works
 
