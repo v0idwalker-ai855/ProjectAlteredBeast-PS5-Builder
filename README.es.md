@@ -93,6 +93,7 @@ Un `userdata/settings.ini` antiguo conserva sus valores: vuelve a elegir la cali
 | La creación se detiene | Revisa el espacio libre y que extrajiste el ZIP completo. Mira `%LOCALAPPDATA%\ProjectAlteredBeast-PS5-Builder\last-build.log` |
 | El builder se cierra con un aviso | Repórtalo con una captura del aviso |
 | El juego se cierra en la PS5 | Una notificación muestra las últimas líneas del registro. Repórtalo con `logs/game.log` y `logs/startup.log` |
+| No suena la música en la pantalla de inicio | Revisa la opción de música de la pantalla de inicio en Ajustes > Sonido > Salida de audio y vuelve a montar el juego. Los archivos creados antes de la 0.2.1 pueden no sonar en la consola: crea la carpeta otra vez y reemplaza `sce_sys/snd0.at9` |
 | Sigue la carátula o la música anterior | Vuelve a montar el juego con ShadowMountPlus |
 
 Abre un **issue** para reportar un problema e indica el firmware de tu consola. Nunca adjuntes la imagen del disco, `eboot.bin` ni otros

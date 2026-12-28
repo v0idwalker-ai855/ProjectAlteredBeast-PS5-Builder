@@ -139,6 +139,7 @@ The builder's own log is `%LOCALAPPDATA%\ProjectAlteredBeast-PS5-Builder\last-bu
 | The builder closes with a box | Report it with a picture of the box |
 | The game closes on the PS5 | A notification shows the last lines of the log. Report it with `logs/game.log` and `logs/startup.log` |
 | The game is slow or jerky | Choose a lower quality preset, or turn frame generation off. Then report it with `logs/game.log`: its `[waits]` lines show what it waits for |
+| No music on the home screen | Check Settings > Sound > Audio Output > Home Screen Music, and mount the title again. Files made before version 0.2.1 may not play on the console: build the folder again and replace `sce_sys/snd0.at9` |
 | The old cover or music is still there | Mount the title again with ShadowMountPlus |
 
 Open an **issue** to report a problem and say which console firmware you use. Never attach the disc image, `eboot.bin` or any other game file.

@@ -52,7 +52,10 @@ cl=(clang++-18 --target=$win -femulated-tls -std=c++20 -O2 -static -s -w)
 "${cl[@]}" -I"$root/port/runtime/include" "$root"/port/recomp/{vurecomp,vurecomp_gen}.cpp -o "$kit/vurecomp.exe"
 at9=()  # the home screen's music: the encoder uses LibAtrac9's tables
 for f in "$R"/thirdparty/libatrac9/src/*.c; do o=$root/build/at9_$(basename "$f" .c).o; clang-18 --target=$win -femulated-tls -O2 -w -c "$f" -o "$o"; at9+=("$o"); done
-"${cl[@]}" "$R/tools/wav_to_at9/wav_to_at9.cpp" "${at9[@]}" -o "$kit/wav_to_at9.exe"
+# Quiet passages keep at least ten bands: some decoders find faults in superframes with fewer
+sed 's/int band = selectActiveBand(specs, masks, maxBand);/int band = std::max(selectActiveBand(specs, masks, maxBand), std::min(10, maxBand));/' "$R/tools/wav_to_at9/wav_to_at9.cpp" > "$R/tools/wav_to_at9/wav_to_at9.ab.cpp"
+grep -q 'std::min(10, maxBand)' "$R/tools/wav_to_at9/wav_to_at9.ab.cpp"
+"${cl[@]}" "$R/tools/wav_to_at9/wav_to_at9.ab.cpp" "${at9[@]}" -o "$kit/wav_to_at9.exe"
 mkdir -p "$out/licenses"; cp "$R/thirdparty/libatrac9/LICENSE" "$out/licenses/LibAtrac9.txt"
 python3 "$S/prospero/tools/build_native_tool.py" --reference "$R" --output "$root/build/ps5-native-tool.exe" --compiler "$root/scripts/mingw-static.sh"
 cp "$root/build/ps5-native-tool.exe" "$kit/"

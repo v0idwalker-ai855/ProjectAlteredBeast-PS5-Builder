@@ -600,7 +600,13 @@ static fs::path build(const Settings &s) {
         }
         write_wav(song, .5f, work / L"music.wav");  // as loud as the console's own sounds
         must(L"wav_to_at9", q(tools / L"wav_to_at9.exe") + L" music.wav snd0.at9", work);
-        fs::rename(work / L"snd0.at9", partial / L"sce_sys" / L"snd0.at9");
+        Bytes at9 = read_file(work / L"snd0.at9");
+        // "smpl" follows "fmt " (52 bytes) and "fact" (12). Titles whose music plays on the console say there that 24 bytes about the loop follow;
+        // the encoder leaves a 0.
+        const std::size_t loop = 12 + 8 + 52 + 8 + 12;
+        if (at9.size() < loop + 68 || std::memcmp(at9.data() + loop, "smpl", 4)) throw std::runtime_error("wav_to_at9 made an unknown kind of file");
+        at9[loop + 8 + 32] = 24;
+        write_file(partial / L"sce_sys" / L"snd0.at9", at9.data(), at9.size());
     }
     write_file(partial / L"gamedata" / name, elf.data(), elf.size());
     static const char *const kLanguages[] = {"", "en", "fr", "es", "de", "it"};
