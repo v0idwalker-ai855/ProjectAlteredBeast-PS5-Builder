@@ -41,7 +41,7 @@ public:
 	void Reset(); // forget the pictures: a loaded state, a menu over the game, another resolution
 
 private:
-	enum Pass { COPY, LUMA, COMPARE, DOWN, MOTION, SMOOTH, STATS, DECIDE, DISPLAY, SPLAT, SELECT, SYNTH, PASSES };
+	enum Pass { COPY, LUMA, COMPARE, DOWN, MOTION, SMOOTH, STATS, DECIDE, DISPLAY, SPLAT, SELECT, CALM, SYNTH, PASSES };
 	static constexpr int LEVELS = 5, RING = 16;
 	struct Image { VkImage image = VK_NULL_HANDLE; VkDeviceMemory memory = VK_NULL_HANDLE; VkImageView view = VK_NULL_HANDLE; std::uint32_t w = 0, h = 0; };
 	struct Buffer { VkBuffer buffer = VK_NULL_HANDLE; VkDeviceMemory memory = VK_NULL_HANDLE; std::uint32_t* map = nullptr; };
@@ -72,6 +72,7 @@ private:
 	std::array<Picture, 2> m_picture{}; // m_now = cur, the other one = prev
 	std::array<std::array<Image, LEVELS>, 2> m_field{}; // F, B
 	std::array<Image, 2> m_smooth{};
+	Image m_calm; // what to do where the motion is not to be trusted (PASS_CALM)
 	Image m_full; // the current picture with the status display and the menus on it; m_picture's are without them when the game gave both
 	Image m_near, m_front, m_select, m_display, m_probe; // m_probe: level 0 of a picture that is only compared
 	Buffer m_stats, m_ring;

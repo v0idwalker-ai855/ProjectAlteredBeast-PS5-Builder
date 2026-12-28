@@ -2533,6 +2533,9 @@ GSDevice::PresentResult GSDeviceVK::BeginPresent(bool frame_skip)
 
 void GSDeviceVK::EndPresent()
 {
+	if (g_vulkan_shader_cache)
+		g_vulkan_shader_cache->AbKeepPipelines();
+
 	RenderImGui();
 
 	VkCommandBuffer cmdbuffer = GetCurrentCommandBuffer();

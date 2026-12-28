@@ -1727,6 +1727,7 @@ public:
 	GSTexture* m_ab_scene[2] = {};     // [0] the shown picture's, [1] the one being drawn
 	bool m_ab_scene_ready = false, m_ab_scene_kept = false;
 	/// The picture to present as number `index` of this refresh: `tex` itself or one made between the last two.
+	virtual bool FrameGenMade(u32 index) { return false; } // is it one of ours, and not the game's?
 	virtual GSTexture* FrameGenPicture(GSTexture* tex, u32 index) { return tex; }
 	bool Upscale(GSTexture*& tex, GSVector4i& src_rect, GSVector4& src_uv, GSVector4& draw_rect, const GSVector2i& native);
 

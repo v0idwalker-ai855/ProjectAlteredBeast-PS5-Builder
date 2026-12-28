@@ -60,8 +60,8 @@ extern "C" int main(int, char **) {
         set("AB_SETTINGS_FILE", user + "/settings.ini");
         // 120 Hz where the display takes it (the driver measures it and falls back to 60): a late picture then waits 8 ms, not 16.
         bool fast = true;
-        for (const char *file : {"AB_SETTINGS_FIRST", "AB_SETTINGS_FILE"})
-            for (const std::string &line : lines_of(getenv(file)))
+        for (const std::string &file : {std::string("/app0/userdata/settings.ini"), user + "/settings.ini", user + "/player.ini"})
+            for (const std::string &line : lines_of(file))
                 if (line.rfind("AB_OUTPUT_120=", 0) == 0) fast = line.substr(14) != "0";
         if (fast) set("SIMPSONS_VIDEOOUT_120HZ", "1");
         // userdata/env.txt: NAME=value lines, for trying the port's PS2_ switches

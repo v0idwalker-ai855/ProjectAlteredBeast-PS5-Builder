@@ -79,6 +79,7 @@ extern "C" [[noreturn]] void ab_end_title(int status);  // ps5/compat_ps5.cpp
 #include <cmath>
 #include <filesystem>
 #include <functional>
+#include <map>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -1043,18 +1044,50 @@ ps2::gs::pcsx2::AbPicture ab_look() {
     return p;
 }
 
+// The player's settings have a file of their own, userdata/player.ini: a folder copied again from the PC brings the builder's settings.ini with it,
+// and what was set on the console would be gone. The file also says what the builder's settings were. One that was changed on the PC since counts.
+std::map<std::string, std::string> g_ab_built;
+
+std::string ab_player_file() {
+    const std::string file = ps2::os::env("AB_SETTINGS_FILE");
+    return file.substr(0, file.find_last_of('/') + 1) + "player.ini";
+}
+// where they go when that cannot be written: the log's folder, which the title has written to by then
+std::string ab_spare_file() {
+    const std::string file = ps2::os::env("AB_SETTINGS_FILE");
+    const auto name = file.rfind("/userdata/");
+    return name == std::string::npos ? std::string() : file.substr(0, name) + "/logs/player.ini";
+}
+
+bool ab_read(const std::string &file, const std::function<void(const std::string &, const std::string &)> &each) {
+    std::FILE *f = file.empty() ? nullptr : ps2::os::open(file, "rb");
+    if (!f) return false;
+    char line[512];
+    while (std::fgets(line, sizeof line, f)) {
+        std::string text = line;
+        while (!text.empty() && (text.back() == '\n' || text.back() == '\r' || text.back() == ' ')) text.pop_back();
+        if (const auto eq = text.find('='); eq != std::string::npos) each(text.substr(0, eq), text.substr(eq + 1));
+    }
+    std::fclose(f);
+    std::fprintf(stderr, "[settings] read from %s\n", file.c_str());
+    return true;
+}
+
 void ab_load() {
     if (int number = 1; sceSystemServiceParamGetInt(1, &number) == 0) g_ab.language = ab::console_language(number);
-    for (const char *name : {"AB_SETTINGS_FIRST", "AB_SETTINGS_FILE"}) {  // the builder's, then the player's own
-        std::FILE *f = ps2::os::open(ps2::os::env(name), "rb");
-        if (!f) continue;
-        char line[512];
-        while (std::fgets(line, sizeof line, f)) {
-            std::string text = line;
-            while (!text.empty() && (text.back() == '\n' || text.back() == '\r' || text.back() == ' ')) text.pop_back();
-            if (const auto eq = text.find('='); eq != std::string::npos && text[0] != '#') g_ab.set(text.substr(0, eq), text.substr(eq + 1));
-        }
-        std::fclose(f);
+    for (const char *name : {"AB_SETTINGS_FIRST", "AB_SETTINGS_FILE"})
+        ab_read(ps2::os::env(name), [](const std::string &key, const std::string &value) {
+            if (key[0] != '#') g_ab.set(key, value), g_ab_built[key] = value;
+        });
+    std::map<std::string, std::string> mine, then;
+    const auto keep = [&](const std::string &key, const std::string &value) {
+        if (key.rfind("#built ", 0) == 0) then[key.substr(7)] = value;
+        else if (key[0] != '#') mine[key] = value;
+    };
+    if (!ab_read(ab_spare_file(), keep)) ab_read(ab_player_file(), keep);
+    for (const auto &[key, value] : mine) {
+        const auto now = g_ab_built.find(key), before = then.find(key);
+        if (now == g_ab_built.end() || before == then.end() || now->second == before->second) g_ab.set(key, value);
     }
     ps2::os::set_env("PS2_SCALE", std::to_string(g_ab.scale));
     static const char *const kModes[] = {"fifo", "mailbox", "immediate"};
@@ -1064,10 +1097,36 @@ void ab_load() {
     g_menu_hold.store(g_ab_start, std::memory_order_release);  // the game stops at its first picture and waits for the screen
 }
 
+std::uint32_t g_ab_changed = 0;  // when a setting changed that is not in the file yet, 0: none
+
 void ab_save() {
-    const std::string text = g_ab.text();
+    g_ab_changed = 0;
+    const std::string file = ab_player_file(), spare = ab_spare_file();
+    std::string text = g_ab.text();
+    for (const auto &[key, value] : g_ab_built) text += "#built " + key + "=" + value + "\n";
+    const auto over = [&text](const std::string &to) {  // straight into the file, and read again to be sure
+        std::FILE *f = ps2::os::open(to, "wb");
+        if (!f) return false;
+        bool ok = std::fwrite(text.data(), 1, text.size(), f) == text.size();
+        ok = std::fclose(f) == 0 && ok;
+        if (!ok || !(f = ps2::os::open(to, "rb"))) return false;
+        std::string there(text.size() + 1, '\0');
+        there.resize(std::fread(there.data(), 1, there.size(), f));
+        std::fclose(f);
+        return there == text;
+    };
+    std::error_code error;
     std::string why;
-    if (!ps2::os::replace_file(ps2::os::env("AB_SETTINGS_FILE"), text.data(), text.size(), &why)) std::fprintf(stderr, "[settings] not saved: %s\n", why.c_str());
+    bool saved = ps2::os::replace_file(file, text.data(), text.size(), &why);
+    if (!saved) {
+        std::fprintf(stderr, "[settings] %s; writing over the file instead\n", why.c_str());
+        saved = over(file);
+    }
+    if (saved) {
+        if (!spare.empty()) std::filesystem::remove(ps2::os::path(spare), error);
+        std::fprintf(stderr, "[settings] saved in %s\n", file.c_str());
+    } else if (!spare.empty() && over(spare)) std::fprintf(stderr, "[settings] saved in %s\n", spare.c_str());
+    else std::fprintf(stderr, "[settings] not saved: %s\n", why.c_str());
 }
 
 void ab_open(bool at_start) {
@@ -1098,7 +1157,10 @@ void ab_poll() {
         }
         ps2::gs::pcsx2::ab_graphics(ab_look(), true);
         g_keys.volume = g_ab.volume;
+        g_ab_changed = SDL_GetTicks() | 1;
     }
+    // kept while the screen is still open, too: the title may be closed from the console's own menu
+    if (g_ab_changed && SDL_GetTicks() - g_ab_changed > 600) ab_save();
     if (g_ab_menu.wants_close()) {
         g_ab_menu.closed();
         ps2::gs::pcsx2::ab_forget_pictures();
