@@ -9,7 +9,7 @@ namespace
 {
 	constexpr std::uint32_t kTextures = 6, kBindings = 13;
 	constexpr std::uint32_t kBins = 48 * 48, kMaxColumns = 1000, kMaxRows = 800; // block numbers must fit 16 bits (framegen.glsl, SPLAT)
-	constexpr const char* kNames[] = {"COPY", "LUMA", "COMPARE", "DOWN", "MOTION", "SMOOTH", "STATS", "DECIDE", "DISPLAY", "SPLAT", "SELECT", "CALM", "SYNTH"};
+	constexpr const char* kNames[] = {"COPY", "LUMA", "COMPARE", "DOWN", "MOTION", "SMOOTH", "STATS", "DECIDE", "DISPLAY", "SPLAT", "SELECT", "CALM", "SYNTH", "COMPOSE"};
 	std::uint32_t up(std::uint32_t a, std::uint32_t b) { return (a + b - 1) / b; }
 }
 
@@ -218,7 +218,7 @@ void FrameGen::Run(VkCommandBuffer cmd, Pass pass, const Bind& bind, Constants c
 		if (view == VK_NULL_HANDLE)
 			continue;
 		// the game's picture is the one image that is not ours
-		const bool theirs = i == 0 && (pass == COPY || pass == LUMA);
+		const bool theirs = i == 0 && (pass == COPY || pass == LUMA || (pass == COMPOSE && c.arg[1]));
 		images[i] = {i < kTextures ? m_sampler : VK_NULL_HANDLE, view, theirs ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_GENERAL};
 		writes[n++] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, VK_NULL_HANDLE, i, 0, 1, i < kTextures ? VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER : VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, &images[i], nullptr, nullptr};
 	}
@@ -398,15 +398,36 @@ std::uint32_t FrameGen::Push(VkCommandBuffer cmd, VkImageView picture, std::uint
 
 	if (m_held == 2)
 		for (std::uint32_t s = 0; s < subs; s++)
-			m_phase[s] = std::min(1.0f, (static_cast<float>(m_age) + static_cast<float>(s + 1) / static_cast<float>(subs)) / static_cast<float>(m_period));
+			m_phase[s] = std::min(1.0f, (static_cast<float>(m_age) + (m_half ? 1.0f : static_cast<float>(s + 1) / static_cast<float>(subs))) / static_cast<float>(m_period));
 	return subs;
 }
 
-void FrameGen::Generate(VkCommandBuffer cmd, std::uint32_t i, VkImageView out)
+std::vector<float> FrameGen::Times() const
+{
+	std::vector<float> all;
+	const std::uint32_t n = m_period * (m_mode == 120 && !m_half ? 2 : 1);
+	for (std::uint32_t k = 1; k < n && all.size() < 5; k++)
+		all.push_back(static_cast<float>(k) / static_cast<float>(n));
+	return all;
+}
+
+void FrameGen::Generate(VkCommandBuffer cmd, std::uint32_t i, VkImageView out, VkImageView between, bool cut)
 {
 	const float t = Phase(i);
 	if (m_held < 2)
 		return;
+	// A 3D scene that could not be drawn again for this moment: the real picture nearest to it. (Bending the last one made whole walls melt.)
+	const bool hold = between == VK_NULL_HANDLE && m_apart;
+	if (between != VK_NULL_HANDLE || cut || hold)
+	{
+		Bind b{};
+		b.tex[0] = between != VK_NULL_HANDLE ? between : m_picture[!cut && t < 0.499f ? m_now ^ 1 : m_now].color.view, b.tex[1] = m_picture[m_now].color.view, b.tex[4] = (m_apart ? m_full : m_picture[m_now].color).view, b.color = out;
+		Constants c{};
+		c.arg[0] = m_apart, c.arg[1] = between != VK_NULL_HANDLE;
+		Barrier(cmd);
+		Run(cmd, COMPOSE, b, c, m_w, m_h);
+		return;
+	}
 	if (!m_motion)
 		Motion(cmd);
 	const Picture &cur = m_picture[m_now], &prev = m_picture[m_now ^ 1];

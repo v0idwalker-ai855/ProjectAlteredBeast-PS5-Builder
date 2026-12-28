@@ -16,6 +16,8 @@ get "$deps/glslang" https://github.com/KhronosGroup/glslang.git refs/tags/15.1.0
 }
 [ -f "$S/.deps/prospero/environment.sh" ] || bash "$S/prospero/bootstrap.sh"  # the PS5 SDK and the Vulkan driver, pinned there
 . "$S/.deps/prospero/environment.sh"
+bash "$root/ps5/radv/build.sh" "$S/.deps/prospero" "$root/build/radv"  # the driver with submissions on a thread of their own
+export RADV_ARCHIVE=$root/build/radv/libvulkan_radeon.ps5.a
 cmake -S "$root/ps5" -B "$root/build" -G Ninja -DCMAKE_TOOLCHAIN_FILE="$root/ps5/prospero/ps5-toolchain.cmake" -DCMAKE_BUILD_TYPE=Release -DGLSLANG="$deps/glslang"
 cmake --build "$root/build"
 # The builder links the game on the player's PC. A link without it here only makes the command files and the small objects that link needs.

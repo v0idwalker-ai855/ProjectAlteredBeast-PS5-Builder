@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2002-2026 PCSX2 Dev Team
 // SPDX-License-Identifier: GPL-3.0+
 
+#include "GS/Renderers/Common/AbScene.h"
 #include "GS/Renderers/HW/GSRendererHW.h"
 #include "GS/Renderers/HW/GSTextureReplacements.h"
 #include "GS/GSGL.h"
@@ -15,6 +16,7 @@
 using PS_ATST  = GSShader::PS_ATST;
 using PS_AFAIL = GSShader::PS_AFAIL;
 
+static u32 g_ab_scene_no = 0;
 GSRendererHW::GSRendererHW()
 	: GSRenderer()
 {
@@ -7990,7 +7992,11 @@ __ri void GSRendererHW::EmulateTextureSampler(const GSTextureCache::Target* rt, 
 	                     std::abs((m_vt.m_max.t.x - m_vt.m_min.t.x) - (m_vt.m_max.p.x - m_vt.m_min.p.x)) < 1.0f;
 	if (ab_copy)
 	{
+		g_gs_device->AbKeepScene(tex->m_texture); // a scene without a status display
 		g_gs_device->AbSceneShown();
+#ifndef __PROSPERO__
+		g_ab_scene_no++;
+#endif
 	}
 	m_conf.ps.ab_ui = ab_ui && !need_mipmap && !tex->m_palette && !psm.depth && GSConfig.TextureFiltering == BiFiltering::Forced && GetUpscaleMultiplier() > 1.0f;
 
@@ -9552,6 +9558,33 @@ __ri void GSRendererHW::DrawPrims(GSTextureCache::Target* rt, GSTextureCache::Ta
 	{
 		GSHWDrawConfig::DumpConfig(GetDrawDumpPath("%05d_hwconfig.txt", s_n), m_conf);
 	}
+
+#ifndef __PROSPERO__
+	static std::FILE* const ab_dump = std::getenv("AB_GEO") ? std::fopen(std::getenv("AB_GEO"), "wb") : nullptr;
+	if (ab_dump)
+	{
+		const u32 h[20] = {0xABCD, g_ab_scene_no, (u32)m_vt.m_primclass, m_conf.nverts, m_conf.nindices, m_cached_ctx.TEX0.TBP0, PRIM->TME | PRIM->FST << 1 | PRIM->ABE << 2 | (u32)m_cached_ctx.ZBUF.ZMSK << 3 | (u32)m_cached_ctx.TEST.ZTE << 4 | (u32)m_cached_ctx.TEST.ZTST << 5 | (u32)m_cached_ctx.TEST.ATE << 7,
+			m_cached_ctx.FRAME.Block(), m_cached_ctx.ZBUF.Block(), m_context->XYOFFSET.OFX, m_context->XYOFFSET.OFY, m_context->SCISSOR.SCAX1, m_context->SCISSOR.SCAY1, m_cached_ctx.FRAME.FBMSK, (u32)m_conf.topology, m_cached_ctx.FRAME.PSM, m_cached_ctx.ZBUF.PSM, m_conf.rt ? 1u : 0u, m_conf.ds ? 1u : 0u, (u32)sizeof(*m_conf.indices)};
+		std::fwrite(h, 1, sizeof h, ab_dump), std::fwrite(m_conf.verts, sizeof(GSVertex), m_conf.nverts, ab_dump), std::fwrite(m_conf.indices, sizeof(*m_conf.indices), m_conf.nindices, ab_dump);
+	}
+#endif
+	// The scene's triangles, for the pictures between two of the game's: all that is drawn with perspective and is not the status display.
+	// Smoke, shock waves and the like read the picture they are drawn on: 1 the whole of it, 2 a part, which can't be drawn again
+	const int ab_self = !PRIM->TME || m_cached_ctx.TEX0.TBP0 != m_cached_ctx.FRAME.Block() || !m_conf.tex || !m_conf.rt ? 0 : m_conf.tex->GetSize() == m_conf.rt->GetSize() ? 1 : 2;
+	if (g_frame_generation && !m_channel_shuffle_width && m_conf.rt && m_conf.ds && m_vt.m_primclass == GS_TRIANGLE_CLASS && !PRIM->FST && m_cached_ctx.TEST.ZTE &&
+		(m_cached_ctx.TEST.ZTST != ZTST_GREATER || m_cached_ctx.ZBUF.ZMSK) && ab_self != 2 && !g_gs_device->AbSceneKept() && m_conf.nverts && m_conf.colclip_mode == GSHWDrawConfig::ColClipMode::NoModify && m_conf.tex != m_conf.rt && m_conf.tex != m_conf.ds &&
+		m_conf.topology == GSHWDrawConfig::Topology::Triangle && m_conf.indices_per_prim == 3 && m_conf.rt->GetFormat() == GSTexture::Format::Color)
+		g_ab_scene.Record(m_conf, PRIM->TME ? m_cached_ctx.TEX0.TBP0 | m_cached_ctx.TEX0.CBP << 14 : ~0u, PRIM->TME, m_context->XYOFFSET.OFX, m_context->XYOFFSET.OFY, ab_self == 1, m_cached_ctx.TEST.ZTST == ZTST_GREATER);
+#ifndef __PROSPERO__
+	else if (static const bool say = std::getenv("AB_FG_DUMP") != nullptr; say && g_ab_scene.Recording())
+	{
+		static u32 told = 0;
+		if (told++ < 6000)
+			std::fprintf(stderr, "[skip] self%d tex%dx%d rt%dx%d scene %u prim %d tme %d fst %d abe %d zte %d ztst %d zmsk %d verts %u colclip %d self %d topo %d ipp %d rt %x ds %d tbp %x fmt %d fbmsk %x\n", ab_self, m_conf.tex ? m_conf.tex->GetWidth() : 0, m_conf.tex ? m_conf.tex->GetHeight() : 0, m_conf.rt ? m_conf.rt->GetWidth() : 0, m_conf.rt ? m_conf.rt->GetHeight() : 0, g_ab_scene_no, (int)m_vt.m_primclass, (int)PRIM->TME, (int)PRIM->FST,
+				(int)PRIM->ABE, (int)m_cached_ctx.TEST.ZTE, (int)m_cached_ctx.TEST.ZTST, (int)m_cached_ctx.ZBUF.ZMSK, m_conf.nverts, (int)m_conf.colclip_mode, m_conf.tex && (m_conf.tex == m_conf.rt || m_conf.tex == m_conf.ds), (int)m_conf.topology,
+				(int)m_conf.indices_per_prim, (unsigned)m_cached_ctx.FRAME.Block(), m_conf.ds != nullptr, (unsigned)m_cached_ctx.TEX0.TBP0, m_conf.rt ? (int)m_conf.rt->GetFormat() : -1, (unsigned)m_cached_ctx.FRAME.FBMSK);
+	}
+#endif
 
 	if (!m_channel_shuffle_width)
 		g_gs_device->RenderHW(m_conf);

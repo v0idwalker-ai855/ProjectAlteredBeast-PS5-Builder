@@ -1,0 +1,104 @@
+--- /tmp/radv_ps5_platform.before.c	2026-12-28 15:12:34.460156688 -0300
++++ radv_ps5_platform.c	2026-12-28 15:12:53.498471317 -0300
+@@ -653,13 +653,21 @@
+ static uint64_t radv_ps5_submit_ns[3];
+ 
+ /* Without a suspend point after it the console starts a submission up to a
+- * refresh late (PS5_Vulkan R68), and the suspend point took about 0.3 ms a
+- * submission of the submitting thread (RPCS3's renderer: 2,000 of them in
+- * 10 s). A thread of its own makes it instead, as soon as a submission is
+- * made; submissions made while it is at one share the next. */
++ * refresh late (PS5_Vulkan R68). While a suspend point waits for the work
++ * before it, sceAgcDriverSubmitDcb waits as well: with only the suspend point
++ * on a thread of its own, a second submission held up the renderer until the
++ * GPU had finished the first, and the two never worked side by side (Conker:
++ * 7 ms a submission, 26 of a frame's 48 ms). So both are made by the thread, in
++ * turn: what was handed over meanwhile goes in together, then one suspend
++ * point. The words stay where they are until the GPU's marker is past them, as
++ * before (radv_ps5_queue_claim). */
++#define RADV_PS5_KICKS 256
+ static mtx_t radv_ps5_kick_lock;
+-static cnd_t radv_ps5_kick_wanted;
+-static bool radv_ps5_kick_pending;
++static cnd_t radv_ps5_kick_wanted, radv_ps5_kick_taken;
++static struct ps5_agc_submit_description radv_ps5_kicks[RADV_PS5_KICKS];
++static unsigned radv_ps5_kick_first, radv_ps5_kick_count;
++static int radv_ps5_kick_result;
++static bool radv_ps5_kick_thread;
+ static once_flag radv_ps5_kick_once = ONCE_FLAG_INIT;
+ 
+ static int
+@@ -668,9 +676,23 @@
+    (void)unused;
+    mtx_lock(&radv_ps5_kick_lock);
+    for (;;) {
+-      while (!radv_ps5_kick_pending)
++      while (!radv_ps5_kick_count)
+          cnd_wait(&radv_ps5_kick_wanted, &radv_ps5_kick_lock);
+-      radv_ps5_kick_pending = false;
++      while (radv_ps5_kick_count) {
++         struct ps5_agc_submit_description description = radv_ps5_kicks[radv_ps5_kick_first];
++         radv_ps5_kick_first = (radv_ps5_kick_first + 1) % RADV_PS5_KICKS;
++         radv_ps5_kick_count--;
++         cnd_signal(&radv_ps5_kick_taken);
++         mtx_unlock(&radv_ps5_kick_lock);
++         const uint64_t before = os_time_get_nano();
++         const int result = sceAgcDriverSubmitDcb(&description);
++         p_atomic_add(&radv_ps5_submit_ns[1], os_time_get_nano() - before);
++         mtx_lock(&radv_ps5_kick_lock);
++         if (result != 0) {
++            radv_ps5_kick_result = result;
++            fprintf(stderr, "radv/ps5: sceAgcDriverSubmitDcb failed: 0x%08x\n", (unsigned)result);
++         }
++      }
+       mtx_unlock(&radv_ps5_kick_lock);
+       const uint64_t started = os_time_get_nano();
+       const int32_t result = sceAgcSuspendPoint();
+@@ -687,8 +709,10 @@
+ {
+    mtx_init(&radv_ps5_kick_lock, mtx_plain);
+    cnd_init(&radv_ps5_kick_wanted);
++   cnd_init(&radv_ps5_kick_taken);
+    thrd_t thread;
+-   if (thrd_create(&thread, radv_ps5_kick_body, NULL) == thrd_success)
++   radv_ps5_kick_thread = thrd_create(&thread, radv_ps5_kick_body, NULL) == thrd_success;
++   if (radv_ps5_kick_thread)
+       thrd_detach(thread);
+ }
+ 
+@@ -699,23 +723,26 @@
+    (void)marker_value;
+    const uint64_t started = os_time_get_nano();
+    radv_ps5_cpu_flush(words, (size_t)count * sizeof(uint32_t));
+-   const uint64_t flushed = os_time_get_nano();
++   p_atomic_add(&radv_ps5_submit_ns[0], os_time_get_nano() - started);
+    struct ps5_agc_submit_description description = {
+       .words = words,
+       .word_count = count,
+    };
+-   int32_t result = sceAgcDriverSubmitDcb(&description);
+-   const uint64_t submitted = os_time_get_nano();
+-   radv_ps5_submit_ns[0] += flushed - started;
+-   radv_ps5_submit_ns[1] += submitted - flushed;
+-   if (result != 0)
+-      return result;
+    call_once(&radv_ps5_kick_once, radv_ps5_kick_start);
++   if (!radv_ps5_kick_thread) {
++      const int result = sceAgcDriverSubmitDcb(&description);
++      sceAgcSuspendPoint();
++      return result;
++   }
+    mtx_lock(&radv_ps5_kick_lock);
+-   radv_ps5_kick_pending = true;
++   while (radv_ps5_kick_count == RADV_PS5_KICKS)
++      cnd_wait(&radv_ps5_kick_taken, &radv_ps5_kick_lock);
++   radv_ps5_kicks[(radv_ps5_kick_first + radv_ps5_kick_count) % RADV_PS5_KICKS] = description;
++   radv_ps5_kick_count++;
++   const int result = radv_ps5_kick_result; /* of one before: the queue is lost */
+    cnd_signal(&radv_ps5_kick_wanted);
+    mtx_unlock(&radv_ps5_kick_lock);
+-   return 0;
++   return result;
+ }
+ 
+ void

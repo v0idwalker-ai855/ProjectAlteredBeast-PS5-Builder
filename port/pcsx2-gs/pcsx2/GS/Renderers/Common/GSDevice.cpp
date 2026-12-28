@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0+
 
 #ifdef AB_SETTINGS
+#include "GS/Renderers/Common/AbScene.h"
 #include "gs/pcsx2/ab.hpp"
 #endif
 #include "GS/Renderers/Common/GSDevice.h"
@@ -242,6 +243,7 @@ static const char* TextureLabelString(TextureLabel label)
 
 std::unique_ptr<GSDevice> g_gs_device;
 int g_frame_generation = 0;
+std::atomic<unsigned> g_refreshes_waiting{0};
 std::atomic<bool> g_frame_generation_reset{false};
 
 GSDevice::GSDevice()
@@ -708,7 +710,7 @@ GSTexture* GSDevice::FetchSurface(GSTexture::Usage usage, int width, int height,
 
 void GSDevice::Recycle(GSTexture* t)
 {
-	if (!t)
+	if (!t || g_ab_scene.Hold(t))
 		return;
 
 	t->SetLastFrameUsed(m_frame);
@@ -951,9 +953,32 @@ void GSDevice::AbKeepScene(GSTexture* rt)
 	}
 	// where the console will show it, so that the two pictures lie on each other
 	const int shift = std::clamp(m_ab_shift, 0, 64);
-	if (shift > 0)
-		CopyRect(rt, kept, GSVector4i(0, 0, m_ab_size.x, shift), 0, 0);
-	CopyRect(rt, kept, GSVector4i(0, 0, m_ab_size.x, m_ab_size.y - shift), 0, shift);
+	const auto place = [&](GSTexture* from, GSTexture* to) {
+		if (shift > 0)
+			CopyRect(from, to, GSVector4i(0, 0, m_ab_size.x, shift), 0, 0);
+		CopyRect(from, to, GSVector4i(0, 0, m_ab_size.x, m_ab_size.y - shift), 0, shift);
+	};
+	place(rt, kept);
+	m_ab_made[1].clear();
+	m_ab_cut[1] = false;
+	if (g_ab_scene.Recording())
+	{
+		if (g_ab_scene.Finish(m_ab_times))
+			for (size_t k = 0; k < m_ab_times.size() && k < m_ab_between[1].size(); k++)
+			{
+				GSTexture*& to = m_ab_between[1][k];
+				if (!to || to->GetSize() != m_ab_size)
+				{
+					delete to;
+					to = CreateSurface(GSTexture::RenderTarget, m_ab_size.x, m_ab_size.y, 1, GSTexture::Format::Color);
+				}
+				if (!to)
+					break;
+				place(g_ab_scene.Picture(k), to);
+				m_ab_made[1].push_back(m_ab_times[k]);
+			}
+		m_ab_cut[1] = g_ab_scene.IsCut();
+	}
 	m_ab_scene_shift[1] = shift;
 	m_ab_scene_kept = true;
 }
@@ -962,7 +987,10 @@ void GSDevice::AbSceneShown()
 {
 	m_ab_scene_ready = m_ab_scene_kept;
 	if (m_ab_scene_kept)
+	{
 		std::swap(m_ab_scene[0], m_ab_scene[1]), std::swap(m_ab_scene_shift[0], m_ab_scene_shift[1]);
+		std::swap(m_ab_between[0], m_ab_between[1]), std::swap(m_ab_made[0], m_ab_made[1]), std::swap(m_ab_cut[0], m_ab_cut[1]);
+	}
 	m_ab_scene_kept = false;
 }
 
@@ -975,6 +1003,12 @@ void GSDevice::ClearCurrent()
 		t = nullptr;
 	}
 	m_ab_scene_ready = m_ab_scene_kept = false;
+	g_ab_scene.Free();
+	for (auto& of : m_ab_between)
+		for (GSTexture*& t : of)
+			delete t, t = nullptr;
+	for (auto& of : m_ab_made)
+		of.clear();
 
 	delete m_merge;
 	delete m_weavebob;

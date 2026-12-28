@@ -234,7 +234,7 @@ struct Menu::Row { Kind kind; int label; int Settings::*value = nullptr; int low
 std::vector<Menu::Row> Menu::rows() const {
     using S = Settings;
     switch (tab_) {
-    case 0: return {{Kind::choice, T_preset, &S::preset, 0, 3}, {Kind::choice, T_resolution, &S::scale, 1, 8}, {Kind::choice, T_upscaler, &S::upscaler, 0, 2},
+    case 0: return {{Kind::toggle, T_show_at_start, &S::show, 0, 1}, {Kind::choice, T_preset, &S::preset, 0, 3}, {Kind::choice, T_resolution, &S::scale, 1, 8}, {Kind::choice, T_upscaler, &S::upscaler, 0, 2},
                     {Kind::number, T_sharpen, &S::sharpen, 0, 100, 5}, {Kind::choice, T_aniso, &S::aniso, 0, 16}, {Kind::toggle, T_fxaa, &S::fxaa, 0, 1},
                     {Kind::toggle, T_film_clean, &S::film_clean, 0, 1}, {Kind::choice, T_framegen, &S::framegen, 0, 120},
                     {Kind::toggle, T_output120, &S::output120, 0, 1}, {Kind::choice, T_vsync, &S::vsync, 0, 2}};
@@ -247,7 +247,7 @@ std::vector<Menu::Row> Menu::rows() const {
     }
     case 3: return {{Kind::number, T_cam_speed, &S::cam_speed, 25, 200, 5}, {Kind::toggle, T_invert_v, &S::invert_y, 0, 1}, {Kind::toggle, T_invert_h, &S::invert_x, 0, 1},
                     {Kind::number, T_dead_zone, &S::dead_zone, 0, 40, 2}, {Kind::toggle, T_vibration, &S::vibration, 0, 1}};
-    default: return {{Kind::toggle, T_show_at_start, &S::show, 0, 1}, {Kind::combo, T_menu_combo}, {Kind::language, T_language, &S::language, 0, kLangCount - 1},
+    default: return {{Kind::combo, T_menu_combo}, {Kind::language, T_language, &S::language, 0, kLangCount - 1},
                      {Kind::number, T_volume, &S::volume, 0, 100, 5}, {Kind::reset, T_defaults}};
     }
 }
@@ -255,7 +255,7 @@ std::vector<Menu::Row> Menu::rows() const {
 void Menu::show(bool at_start, std::uint32_t now) {
     open_ = true, at_start_ = at_start, closing_ = false, dirty_ = wait_release_ = true;
     capture_ = -1, fade_ = 0, scroll_ = 0, last_draw_ = now;
-    tab_ = 0, row_ = 0, mark_ = 0, tab_mark_ = 0;
+    tab_ = 0, row_ = 1, mark_ = 1, tab_mark_ = 0;  // on the quality; "show this at the start" is above it, where it is seen at once
     knobs_.clear();
 }
 

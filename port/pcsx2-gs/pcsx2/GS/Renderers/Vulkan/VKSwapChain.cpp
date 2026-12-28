@@ -410,8 +410,9 @@ bool VKSwapChain::CreateSwapChain()
 #ifdef ORBIS_VULKAN
 	// The console's display has FIFO alone. With two images a frame that takes a little longer than one refresh waits for the next one and
 	// holds the game up with it; with more, the long frames borrow time from the short ones. Each picture that waits is also a picture
-	// between the button and the screen: at 120 Hz a fourth costs 8 ms, at 60 Hz three are enough.
-	image_count = std::getenv("SIMPSONS_VIDEOOUT_120HZ") ? 4 : 3;
+	// between the button and the screen: at 120 Hz a fourth and a fifth cost 8 ms each, at 60 Hz three are enough.
+	// (Frame generation draws one scene and up to three between it and the last in one go: with four, that go cost a refresh each time.)
+	image_count = std::getenv("SIMPSONS_VIDEOOUT_120HZ") ? 5 : 3;
 	if (surface_capabilities.maxImageCount) // 0: no upper limit
 		image_count = std::min<u32>(image_count, surface_capabilities.maxImageCount);
 #endif

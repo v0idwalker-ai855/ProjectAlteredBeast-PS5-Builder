@@ -107,6 +107,7 @@ set(GSP_SOURCES
     GS/Renderers/Common/GSTexture.cpp
     GS/Renderers/Common/GSVertexTrace.cpp
     GS/Renderers/HW/GSHwHack.cpp
+    GS/Renderers/Common/AbScene.cpp
     GS/Renderers/HW/GSRendererHW.cpp
     GS/Renderers/HW/GSTextureCache.cpp
     GS/Renderers/HW/GSTextureReplacementLoaders.cpp

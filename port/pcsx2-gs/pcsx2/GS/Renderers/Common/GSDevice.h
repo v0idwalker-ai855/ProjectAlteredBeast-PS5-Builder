@@ -1720,14 +1720,20 @@ public:
 	/// The game is about to draw its display or a menu over the scene in `rt`: keep the scene as it is (once a picture).
 	void AbKeepScene(GSTexture* rt);
 	/// The game copies the finished picture into the shown buffer: what was kept belongs to that one.
+	bool AbSceneKept() const { return m_ab_scene_kept; } // what is drawn now is on top of the scene
 	void AbSceneShown();
 	int m_ab_shift = 0;                // how much lower than in its target the console shows the picture
 	int m_ab_scene_shift[2] = {};
 	GSVector2i m_ab_size{0, 0};        // of the pictures frame generation gets
 	GSTexture* m_ab_scene[2] = {};     // [0] the shown picture's, [1] the one being drawn
 	bool m_ab_scene_ready = false, m_ab_scene_kept = false;
+	std::vector<float> m_ab_times;     // the moments between two pictures that will be shown (AbScene.h)
+	std::vector<float> m_ab_made[2];   // [0] of the shown picture, [1] of the one being drawn
+	std::array<GSTexture*, 5> m_ab_between[2] = {};
+	bool m_ab_cut[2] = {};
 	/// The picture to present as number `index` of this refresh: `tex` itself or one made between the last two.
 	virtual bool FrameGenMade(u32 index) { return false; } // is it one of ours, and not the game's?
+	virtual void FrameGenHalf(bool half) {} // 60 different pictures a second, each shown twice
 	virtual GSTexture* FrameGenPicture(GSTexture* tex, u32 index) { return tex; }
 	bool Upscale(GSTexture*& tex, GSVector4i& src_rect, GSVector4& src_uv, GSVector4& draw_rect, const GSVector2i& native);
 
@@ -1758,4 +1764,5 @@ struct std::hash<GSHWDrawConfig::PSSelector> : public GSHWDrawConfig::PSSelector
 
 extern std::unique_ptr<GSDevice> g_gs_device;
 extern std::atomic<bool> g_frame_generation_reset; // the pictures it holds are not the ones before the next
+extern std::atomic<unsigned> g_refreshes_waiting; // refreshes of the game handed over and not on their way to the screen yet, this one included
 extern int g_frame_generation; // 0 = as the game draws, 60, 120
