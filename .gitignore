@@ -9,3 +9,5 @@ PPSA*/
 /work/
 /gen/
 __pycache__/
+# a cover the player put here (not ours to share)
+/cover.*

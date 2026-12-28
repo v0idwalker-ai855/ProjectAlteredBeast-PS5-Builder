@@ -79,3 +79,8 @@ b_copying
 b_exists
 b_wrong_disc
 b_no_space
+b_cover
+b_cover_info
+b_next
+b_back
+b_cover_short

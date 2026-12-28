@@ -54,6 +54,6 @@ cp "$root/build/ps5-native-tool.exe" "$kit/"
 cp "$root"/ps5/sce_sys/{param.json,icon0.png,pic0.dds,pic1.dds} "$kit/title/sce_sys/"
 cp "$R/runtime/libc.prx" "$kit/title/sce_module/"
 "$win-windres" -I "$root/builder" "$root/builder/builder.rc" -o "$root/build/builder.res.o"
-"${cl[@]}" -municode -mwindows "$root/builder/builder.cpp" "$root/build/builder.res.o" -o "$out/ProjectAlteredBeast-PS5-Builder.exe" -ld2d1 -ldwrite -ldwmapi -lole32 -luuid -lshell32 -lbcrypt
+"${cl[@]}" -municode -mwindows "$root/builder/builder.cpp" "$root/build/builder.res.o" -o "$out/ProjectAlteredBeast-PS5-Builder.exe" -ld2d1 -ldwrite -ldwmapi -lole32 -luuid -lshell32 -lbcrypt -lwindowscodecs
 mkdir -p "$out/licenses"; cp "$root/LICENSE" "$out/"; cp "$root/CREDITS.md" "$out/"; cp "$S"/prospero/builder/Assets/licenses/* "$out/licenses/"
 du -sh "$out"

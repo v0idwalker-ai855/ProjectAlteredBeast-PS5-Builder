@@ -79,3 +79,8 @@ Copiando arquivos
 Essa pasta já tem PPSA91988. Escolha outra ou mova-a.
 Este não é o disco compatível. Precisa ser Altered Beast para PS2, Europa (SLES-53024).
 Não foi possível gravar os arquivos. Há espaço livre suficiente?
+Imagem de capa (opcional)
+Sua própria imagem para a tela inicial do PS5. Sem ela, usa-se a arte do projeto.
+Avançar
+Voltar
+Capa
