@@ -30,6 +30,7 @@ derechos.** Los nombres y marcas son de sus dueños y solo se usan para indicar 
 3. **Archivos:** suelta tu `.iso` en la ventana y elige la carpeta de destino.
 4. **Portada:** el arte propio del proyecto o una imagen tuya y, si quieres, tu música. Suena en el builder y en la pantalla de inicio de la
    PS5 al seleccionar el juego. Si hay un `cover.jpg` o `.png` y un `music.mp3` o `.wav` junto al programa o al `.iso`, se usan solos.
+   En la PS5, una canción de más de 85 segundos se corta ahí.
    La carátula y la música del juego no están incluidas; las tuyas se convierten en tu PC y no deben subirse aquí.
 5. **Gráficos, Controles, Cámara, General:** el builder pasa por todos los ajustes. Pulsa **Siguiente** en cada página.
 6. **Crear:** pulsa **Crear carpeta para PS5**. Tarda varios minutos.
