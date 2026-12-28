@@ -44,7 +44,8 @@ A picture or music you choose is converted on your PC and only goes into your fo
 
 ### 1. Prepare the builder
 
-1. Download `ProjectAlteredBeast-PS5-Builder.zip` from **Releases** and extract **all of it**. Keep the `toolchain` folder beside the program.
+1. Open **[Releases](https://github.com/v0idwalker-ai855/ProjectAlteredBeast-PS5-Builder/releases)** and download the **ProjectAlteredBeast-PS5-Builder** ZIP, not the "Source code" files. Extract **all of it** and
+   keep the `toolchain` folder beside the program.
 2. Dump your own disc to an `.iso` file.
 3. Open **ProjectAlteredBeast-PS5-Builder.exe**. It uses your system's language; change it at the bottom left.
 

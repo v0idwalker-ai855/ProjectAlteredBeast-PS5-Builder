@@ -38,7 +38,8 @@ Lee [LEGAL.md](LEGAL.md#español) antes de usar o compartir este proyecto. Ahí 
 
 ### 1. Prepara el builder
 
-1. Descarga `ProjectAlteredBeast-PS5-Builder.zip` de **Releases** y extráelo **completo**. La carpeta `toolchain` debe quedar junto al programa.
+1. Abre **[Releases](https://github.com/v0idwalker-ai855/ProjectAlteredBeast-PS5-Builder/releases)** y descarga el ZIP **ProjectAlteredBeast-PS5-Builder**, no los archivos «Source code». Extráelo **completo** y
+   deja la carpeta `toolchain` junto al programa.
 2. Vuelca tu propio disco a un archivo `.iso`.
 3. Abre **ProjectAlteredBeast-PS5-Builder.exe**. Usa el idioma de tu sistema; se cambia abajo a la izquierda.
 
