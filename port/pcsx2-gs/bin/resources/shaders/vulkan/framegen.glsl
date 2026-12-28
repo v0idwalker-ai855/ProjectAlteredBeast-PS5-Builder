@@ -503,6 +503,19 @@ void main()
 	const ivec2 p = ivec2(gl_GlobalInvocationID.xy);
 	if (any(greaterThanEqual(p, ivec2(size)))) return;
 	vec3 c = texelFetch(tex0, p, 0).rgb;
+	if (arg.z != 0) // made of two pictures, each read between its pixels: softer than they are. Sharpened, but not past its neighbours
+	{
+		const ivec2 last = ivec2(size) - 1;
+		vec3 sum = vec3(0.0), low = c, high = c;
+		const ivec2 way[4] = ivec2[4](ivec2(1, 0), ivec2(-1, 0), ivec2(0, 1), ivec2(0, -1));
+		for (int i = 0; i < 4; i++)
+		{
+			const vec3 n = texelFetch(tex0, clamp(p + way[i], ivec2(0), last), 0).rgb;
+			sum += n, low = min(low, n), high = max(high, n);
+		}
+		const vec3 room = (high - low) * 0.25;
+		c = clamp(c + (c - sum * 0.25) * t, max(low - room, vec3(0.0)), min(high + room, vec3(1.0)));
+	}
 	if (arg.x != 0)
 	{
 		const vec3 full = texelFetch(tex4, p, 0).rgb, over = full - texelFetch(tex1, p, 0).rgb;

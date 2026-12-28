@@ -9571,7 +9571,8 @@ __ri void GSRendererHW::DrawPrims(GSTextureCache::Target* rt, GSTextureCache::Ta
 	// The scene's triangles, for the pictures between two of the game's: all that is drawn with perspective and is not the status display.
 	// Smoke, shock waves and the like read the picture they are drawn on: 1 the whole of it, 2 a part, which can't be drawn again
 	const int ab_self = !PRIM->TME || m_cached_ctx.TEX0.TBP0 != m_cached_ctx.FRAME.Block() || !m_conf.tex || !m_conf.rt ? 0 : m_conf.tex->GetSize() == m_conf.rt->GetSize() ? 1 : 2;
-	if (g_frame_generation && !m_channel_shuffle_width && m_conf.rt && m_conf.ds && m_vt.m_primclass == GS_TRIANGLE_CLASS && !PRIM->FST && m_cached_ctx.TEST.ZTE &&
+	static constexpr bool draw_again = false; // the scene drawn again for each picture between: PS5SX2's generator does it now
+	if (draw_again && g_frame_generation && !m_channel_shuffle_width && m_conf.rt && m_conf.ds && m_vt.m_primclass == GS_TRIANGLE_CLASS && !PRIM->FST && m_cached_ctx.TEST.ZTE &&
 		(m_cached_ctx.TEST.ZTST != ZTST_GREATER || m_cached_ctx.ZBUF.ZMSK) && ab_self != 2 && !g_gs_device->AbSceneKept() && m_conf.nverts && m_conf.colclip_mode == GSHWDrawConfig::ColClipMode::NoModify && m_conf.tex != m_conf.rt && m_conf.tex != m_conf.ds &&
 		m_conf.topology == GSHWDrawConfig::Topology::Triangle && m_conf.indices_per_prim == 3 && m_conf.rt->GetFormat() == GSTexture::Format::Color)
 		g_ab_scene.Record(m_conf, PRIM->TME ? m_cached_ctx.TEX0.TBP0 | m_cached_ctx.TEX0.CBP << 14 : ~0u, PRIM->TME, m_context->XYOFFSET.OFX, m_context->XYOFFSET.OFY, ab_self == 1, m_cached_ctx.TEST.ZTST == ZTST_GREATER);

@@ -1,0 +1,171 @@
+diff -ru a/src/amd/vulkan/winsys/ps5/radv_ps5_bo.c b/src/amd/vulkan/winsys/ps5/radv_ps5_bo.c
+--- a/src/amd/vulkan/winsys/ps5/radv_ps5_bo.c
++++ b/src/amd/vulkan/winsys/ps5/radv_ps5_bo.c
+@@ -87,10 +87,8 @@
+     * both: an event's buffer is never written before its first status read
+     * (dEQP-VK.api.command_buffers.submit_count_equal_zero read a stale 1).
+     * The GPU reads through the CPU's writes only once they are in memory. */
+-   if ((flags & RADEON_FLAG_ZERO_VRAM) || (domain & RADEON_DOMAIN_GTT)) {
+-      memset(bo->memory.cpu, 0, size);
+-      radv_ps5_cpu_flush(bo->memory.cpu, size);
+-   }
++   if ((flags & RADEON_FLAG_ZERO_VRAM) || (domain & RADEON_DOMAIN_GTT))
++      radv_ps5_zero_new(bo->memory.cpu, size);
+ 
+    p_atomic_add(&radv_ps5_allocated_bytes, bo->memory.bytes);
+    if (domain & RADEON_DOMAIN_VRAM)
+Only in b/src/amd/vulkan/winsys/ps5: radv_ps5_bo.c.orig
+diff -ru a/src/amd/vulkan/winsys/ps5/radv_ps5_platform.c b/src/amd/vulkan/winsys/ps5/radv_ps5_platform.c
+--- a/src/amd/vulkan/winsys/ps5/radv_ps5_platform.c
++++ b/src/amd/vulkan/winsys/ps5/radv_ps5_platform.c
+@@ -21,6 +21,10 @@
+ #include "util/u_atomic.h"
+ #include "util/u_math.h"
+ 
++#if defined(__x86_64__)
++#include <immintrin.h>
++#endif
++
+ #if defined(__PROSPERO__)
+ #include <ps5platform/agc.h>
+ #include <ps5platform/kernel.h>
+@@ -173,6 +177,65 @@
+ }
+ 
+ void
++radv_ps5_cnd_deadline(uint64_t abs_ns, struct timespec *until)
++{
++   struct timespec monotonic, wall;
++   clock_gettime(CLOCK_MONOTONIC, &monotonic);
++   clock_gettime(CLOCK_REALTIME, &wall);
++   const uint64_t now = (uint64_t)monotonic.tv_sec * UINT64_C(1000000000) + (uint64_t)monotonic.tv_nsec;
++   const uint64_t ahead = abs_ns > now ? abs_ns - now : 0;
++   const uint64_t at = (uint64_t)wall.tv_sec * UINT64_C(1000000000) + (uint64_t)wall.tv_nsec + ahead;
++   until->tv_sec = (time_t)(at / UINT64_C(1000000000));
++   until->tv_nsec = (long)(at % UINT64_C(1000000000));
++}
++
++void
++radv_ps5_zero_new(void *address, size_t bytes)
++{
++   static int flush = -1;
++   if (flush < 0) {
++      const char *const value = getenv("RADV_PS5_ZERO_FLUSH");
++      flush = value != NULL && value[0] == '1';
++   }
++   if (bytes == 0)
++      return;
++#if defined(__x86_64__)
++   if (!flush) {
++      /* A streaming store writes its line to memory without reading it first
++       * and leaves no copy of the line in the caches (a cached copy is
++       * evicted); the fence makes the stores visible before what follows, as
++       * the flush's closing MFENCE did. The edges that do not fill a whole
++       * 64-byte line go the old way. */
++      uint8_t *at = address;
++      size_t left = bytes;
++      const size_t head = MIN2((size_t)(-(uintptr_t)at & 63u), left);
++      if (head) {
++         memset(at, 0, head);
++         radv_ps5_cpu_flush(at, head);
++         at += head;
++         left -= head;
++      }
++      const size_t body = left & ~(size_t)63u;
++      const __m128i zero = _mm_setzero_si128();
++      for (size_t done = 0; done < body; done += 64) {
++         _mm_stream_si128((__m128i *)(at + done), zero);
++         _mm_stream_si128((__m128i *)(at + done + 16), zero);
++         _mm_stream_si128((__m128i *)(at + done + 32), zero);
++         _mm_stream_si128((__m128i *)(at + done + 48), zero);
++      }
++      _mm_sfence();
++      if (left > body) {
++         memset(at + body, 0, left - body);
++         radv_ps5_cpu_flush(at + body, left - body);
++      }
++      return;
++   }
++#endif
++   memset(address, 0, bytes);
++   radv_ps5_cpu_flush(address, bytes);
++}
++
++void
+ radv_ps5_cpu_flush(const void *address, size_t bytes)
+ {
+    if (bytes == 0)
+diff -ru a/src/amd/vulkan/winsys/ps5/radv_ps5_platform.h b/src/amd/vulkan/winsys/ps5/radv_ps5_platform.h
+--- a/src/amd/vulkan/winsys/ps5/radv_ps5_platform.h
++++ b/src/amd/vulkan/winsys/ps5/radv_ps5_platform.h
+@@ -123,4 +123,17 @@
+ uint64_t radv_ps5_now_ns(void);
+ void radv_ps5_sleep_us(unsigned microseconds);
+ 
++struct timespec;
++/* PS5SX2: abs_ns, a time on os_time_get_nano's clock (CLOCK_MONOTONIC), as the
++ * CLOCK_REALTIME time a cnd_timedwait deadline is measured against. C11's
++ * condition variables are pthread_cond_init's with no attributes, which wait
++ * on the wall clock; a monotonic deadline lies decades in its past, so such a
++ * wait returned at once and its caller spun with the lock it shares. */
++void radv_ps5_cnd_deadline(uint64_t abs_ns, struct timespec *until);
++
++/* PS5SX2: zeroes new memory so that the zeroes are in memory and no line of the
++ * range is in a CPU cache, as memset followed by radv_ps5_cpu_flush leaves it,
++ * in one pass of streaming stores (RADV_PS5_ZERO_FLUSH=1: the memset and flush). */
++void radv_ps5_zero_new(void *address, size_t bytes);
++
+ #endif /* RADV_PS5_PLATFORM_H */
+Only in b/src/amd/vulkan/winsys/ps5: radv_ps5_platform.h.orig
+diff -ru a/src/amd/vulkan/winsys/ps5/radv_ps5_sync.c b/src/amd/vulkan/winsys/ps5/radv_ps5_sync.c
+--- a/src/amd/vulkan/winsys/ps5/radv_ps5_sync.c
++++ b/src/amd/vulkan/winsys/ps5/radv_ps5_sync.c
+@@ -159,9 +159,7 @@
+       /* A signal still has to be submitted: sleep until one is, or a
+        * millisecond passes so running work is polled too. */
+       struct timespec until;
+-      const uint64_t wake = MIN2(abs_timeout_ns, now + 1000000);
+-      until.tv_sec = wake / 1000000000;
+-      until.tv_nsec = wake % 1000000000;
++      radv_ps5_cnd_deadline(MIN2(abs_timeout_ns, now + 1000000), &until);
+       cnd_timedwait(&queue->sync_cond, &queue->sync_lock, &until);
+    }
+ }
+diff -ru a/src/vulkan/wsi/wsi_common_videoout.c b/src/vulkan/wsi/wsi_common_videoout.c
+--- a/src/vulkan/wsi/wsi_common_videoout.c
++++ b/src/vulkan/wsi/wsi_common_videoout.c
+@@ -855,6 +855,23 @@
+    return &chain->images[image_index];
+ }
+ 
++/* From PS5SX2 (ps5/radv/ps5sx2-radv.patch): abs_ns, a time on
++ * os_time_get_nano's clock, as the wall clock time a cnd_timedwait deadline is
++ * measured against. A monotonic deadline lies decades in its past: the wait
++ * returned at once and the acquiring thread spun with the output's lock. */
++static void
++videoout_cnd_deadline(uint64_t abs_ns, struct timespec *until)
++{
++   struct timespec monotonic, wall;
++   clock_gettime(CLOCK_MONOTONIC, &monotonic);
++   clock_gettime(CLOCK_REALTIME, &wall);
++   const uint64_t now = (uint64_t)monotonic.tv_sec * UINT64_C(1000000000) + (uint64_t)monotonic.tv_nsec;
++   const uint64_t ahead = abs_ns > now ? abs_ns - now : 0;
++   const uint64_t at = (uint64_t)wall.tv_sec * UINT64_C(1000000000) + (uint64_t)wall.tv_nsec + ahead;
++   until->tv_sec = (time_t)(at / UINT64_C(1000000000));
++   until->tv_nsec = (long)(at % UINT64_C(1000000000));
++}
++
+ /* A buffer of the first count an application may render into, under lock:
+  * neither held, nor waiting for its flip, nor flipped past the flip shown
+  * last, nor on screen; the one flipped longest ago. UINT32_MAX when none is,
+@@ -926,9 +943,7 @@
+       } else {
+          /* A flip waiting for its frame, or an image held: wait for either. */
+          struct timespec until;
+-         const uint64_t wake = MIN2(deadline, os_time_get_nano() + UINT64_C(20000000));
+-         until.tv_sec = wake / 1000000000;
+-         until.tv_nsec = wake % 1000000000;
++         videoout_cnd_deadline(MIN2(deadline, os_time_get_nano() + UINT64_C(20000000)), &until);
+          cnd_timedwait(&out->changed, &out->lock, &until);
+       }
+    }
