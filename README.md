@@ -8,8 +8,16 @@ Choose your settings on the PC, then create a complete **PPSA91988** folder read
 ![Files page](docs/screenshots/files.png)
 
 > **Status: early.** Tested on a PS5 with firmware **14.23**, where the game starts and plays. Other firmware versions have not been tested.
-> Version 0.2.1 fixes the flicker frame generation left in the status bars, and sharpens the picture, the menus and the textures. Those last
-> changes passed our tests on a PC and are new on the console: please report with your log.
+> Version 0.2.1 is new on the console: its changes passed our tests on a PC. Please report how it runs, with your log.
+>
+> **New in 0.2.1**
+> - Frame generation: status bars and texts stay still, and characters keep their shape when the camera turns
+> - Made pictures no longer hold back the game and its sound when the display has enough of them
+> - Sharper picture, letters, icons, status bars and textures seen from close by
+> - Settings changed on the console stay when the folder is copied again
+> - Home screen music is written in the form other PS5 titles use
+>
+> Known issue: an enemy may appear without its head.
 
 ## What is this?
 

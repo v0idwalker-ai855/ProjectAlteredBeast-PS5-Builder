@@ -5,8 +5,16 @@ Crea **Altered Beast** (el juego de PlayStation 2 de 2005) como título homebrew
 *[Read in English](README.md)*
 
 > **Estado: inicial.** Probado en una PS5 con firmware **14.23**, donde el juego arranca y se juega. No se ha probado en otros firmwares.
-> La 0.2.1 corrige el parpadeo que la generación de fotogramas dejaba en las barras, y da más nitidez a la imagen, los menús y las texturas.
-> Estos últimos cambios pasaron nuestras pruebas en PC y son nuevos en la consola: repórtalos con tu registro.
+> La versión 0.2.1 es nueva en la consola: sus cambios pasaron nuestras pruebas en PC. Cuéntanos cómo funciona y adjunta tu registro.
+>
+> **Novedades de la 0.2.1**
+> - Generación de fotogramas: las barras y los textos quedan quietos, y los personajes conservan su forma al girar la cámara
+> - Los cuadros generados ya no frenan el juego ni el sonido cuando la pantalla tiene suficientes
+> - Más nitidez en la imagen, las letras, los iconos, las barras y las texturas vistas de cerca
+> - Los ajustes cambiados en la consola se conservan al copiar la carpeta otra vez
+> - La música de la pantalla de inicio se crea con el formato que usan otros títulos de PS5
+>
+> Problema conocido: un enemigo puede aparecer sin cabeza.
 
 ## ¿Qué es esto?
 
