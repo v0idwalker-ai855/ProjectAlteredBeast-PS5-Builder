@@ -719,31 +719,7 @@ void GSRenderer::VSync(u32 field, bool registers_written, bool idle_frame)
 			if (dump)
 				owed = 0;
 #endif
-			// More than one in eight left out for two seconds: more than the graphics chip can do. Half as many pictures at an even pace
-			// look better than most of them at an uneven one. Tried again later, and later still each time that does not hold.
-			static u32 refreshes = 0, lost = 0, half_left = 0, half_length = 600;
-			static bool half = false;
-#ifndef __PROSPERO__
-			static const bool try_half = std::getenv("AB_FG_HALF") != nullptr;
-			if (try_half)
-				half = true, half_left = 1000;
-#endif
-			lost += owed;
-			if (half && --half_left == 0)
-				half = false, refreshes = lost = 0;
-			if (++refreshes >= 120)
-			{
-				if (!half && g_frame_generation >= 120 && lost * 4 > refreshes)
-				{
-					half = true, half_left = half_length;
-					half_length = std::min(half_length * 2, 7200u);
-					std::fprintf(stderr, "[framegen] %u of 240 pictures left out: 60 a second, each twice, for %u s\n", lost, half_left / 60);
-				}
-				else if (!half && !lost && half_length > 600)
-					half_length -= 60;
-				refreshes = lost = 0;
-			}
-			g_gs_device->FrameGenHalf(half);
+			g_gs_device->FrameGenHalf(true); // one picture between two of the game's, shown for as long as the game's own: PS5SX2's pace
 		}
 		if (++shown == 1200)
 		{

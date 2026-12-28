@@ -129,7 +129,7 @@ if(PS2_GS_PCSX2_VULKAN)
         list(APPEND GSP_SHADERS shaders/vulkan/${name})
     endforeach()
     list(APPEND GSP_SOURCES
-        GS/Renderers/Vulkan/FrameGen.cpp GS/Renderers/Vulkan/GSDeviceVK.cpp GS/Renderers/Vulkan/GSTextureVK.cpp GS/Renderers/Vulkan/VKBuilders.cpp GS/Renderers/Vulkan/VKLoader.cpp
+        GS/Renderers/Vulkan/FrameGen.cpp GS/Renderers/Vulkan/ps5sx2/ps5_framegen.cpp GS/Renderers/Vulkan/GSDeviceVK.cpp GS/Renderers/Vulkan/GSTextureVK.cpp GS/Renderers/Vulkan/VKBuilders.cpp GS/Renderers/Vulkan/VKLoader.cpp
         GS/Renderers/Vulkan/VKShaderCache.cpp GS/Renderers/Vulkan/VKStreamBuffer.cpp GS/Renderers/Vulkan/VKSwapChain.cpp GS/Renderers/Vulkan/vk_mem_alloc.cpp)
 endif()
 list(TRANSFORM GSP_SOURCES PREPEND "${GSP}/pcsx2/")

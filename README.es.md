@@ -5,14 +5,16 @@ Crea **Altered Beast** (el juego de PlayStation 2 de 2005) como título homebrew
 *[Read in English](README.md)*
 
 > **Estado: inicial.** Probado en una PS5 con firmware **14.23**, donde el juego arranca y se juega. No se ha probado en otros firmwares.
-> La versión 0.2.2 es nueva en la consola: sus cambios pasaron nuestras pruebas en PC. Cuéntanos cómo funciona y adjunta tu registro.
+> La versión 0.2.3 se ha jugado en esa consola. Cuéntanos cómo funciona en la tuya y adjunta tu registro.
 >
-> **Novedades de la 0.2.2**
-> - La generación de fotogramas vuelve a dibujar la escena en 3D para cada imagen intermedia: paredes, suelos y personajes conservan su forma
-> - Si una imagen intermedia no se puede dibujar, se muestra la real más cercana en lugar de una deformada
-> - Las imágenes llegan a la pantalla a un ritmo más parejo, y el procesador y la gráfica trabajan a la vez
-> - Si 120 imágenes por segundo son demasiadas para la resolución elegida, se muestran 60 a ritmo parejo durante un rato
+> **Novedades de la 0.2.3**
+> - La generación de fotogramas es ahora la de [PS5SX2](https://github.com/Swordpdf/PS5SX2) (flujo óptico de FSR 3): menos fallos gráficos que antes
+> - Las barras, los textos y los iconos quedan fuera, y las imágenes creadas son tan nítidas como las del juego
+> - Las esperas del controlador gráfico ya no ocupan el procesador, también gracias a PS5SX2
+> - Las imágenes llegan a la pantalla a un ritmo más parejo
 > - «Mostrar esta pantalla al inicio» está en la primera pestaña de los ajustes
+>
+> Las cosas pequeñas que se mueven rápido (burbujas, un pie) aún pueden verse borrosas un instante con la generación de fotogramas. Apágala para ver solo las imágenes del juego.
 >
 > Problema conocido: un enemigo puede aparecer sin cabeza.
 
@@ -88,7 +90,7 @@ ahí están tus partidas y ajustes.
 | Suavizar menús y textos | Redibuja las letras, los iconos y las barras del juego siguiendo sus bordes, y da nitidez a las texturas vistas de cerca. Parte de las texturas originales: no reemplaza ninguna |
 | Relación de aspecto | 4:3, 16:9, 16:10, 21:9 o 32:9. Las anchas **muestran más escena**, no la estiran. Las barras y los menús del juego sí se ensanchan |
 | Llenar la pantalla | Para monitores ultrawide que estiran la señal 16:9 de la PS5: así la vista ancha queda con su forma correcta |
-| Generación de fotogramas | El juego dibuja 30 imágenes por segundo, como en PS2. Esto crea imágenes intermedias en la GPU para llegar a 60 o 120. Añade un poco de retraso (unos 25 a 33 ms). Las barras y los textos quedan fuera, así que no se mueven |
+| Generación de fotogramas | El juego dibuja 30 imágenes por segundo, como en PS2. Esto crea en la GPU una imagen entre cada dos, para llegar a 60 distintas por segundo; en 120 cada una se muestra dos veces. Añade un poco de retraso (unos 25 a 33 ms). Las barras y los textos quedan fuera, así que no se mueven |
 | Salida a 120 Hz | Se usa si la pantalla la acepta; si no, 60 Hz. Se aplica al volver a abrir el juego |
 
 Lo que cambias en la consola se guarda en `userdata/player.ini`, y copiar la carpeta otra vez no lo toca. Si después cambias un ajuste en el
