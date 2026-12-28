@@ -937,9 +937,44 @@ void GSDevice::SortMultiStretchRects(MultiStretchRect* rects, u32 num_rects)
 	});
 }
 
+void GSDevice::AbKeepScene(GSTexture* rt)
+{
+	if (!g_frame_generation || m_ab_scene_kept || rt->GetFormat() != GSTexture::Format::Color || m_ab_size.x <= 0 || rt->GetWidth() < m_ab_size.x || rt->GetHeight() < m_ab_size.y)
+		return;
+	GSTexture*& kept = m_ab_scene[1];
+	if (!kept || kept->GetSize() != m_ab_size)
+	{
+		delete kept;
+		kept = CreateSurface(GSTexture::RenderTarget, m_ab_size.x, m_ab_size.y, 1, GSTexture::Format::Color);
+		if (!kept)
+			return;
+	}
+	// where the console will show it, so that the two pictures lie on each other
+	const int shift = std::clamp(m_ab_shift, 0, 64);
+	if (shift > 0)
+		CopyRect(rt, kept, GSVector4i(0, 0, m_ab_size.x, shift), 0, 0);
+	CopyRect(rt, kept, GSVector4i(0, 0, m_ab_size.x, m_ab_size.y - shift), 0, shift);
+	m_ab_scene_shift[1] = shift;
+	m_ab_scene_kept = true;
+}
+
+void GSDevice::AbSceneShown()
+{
+	m_ab_scene_ready = m_ab_scene_kept;
+	if (m_ab_scene_kept)
+		std::swap(m_ab_scene[0], m_ab_scene[1]), std::swap(m_ab_scene_shift[0], m_ab_scene_shift[1]);
+	m_ab_scene_kept = false;
+}
+
 void GSDevice::ClearCurrent()
 {
 	m_current = nullptr;
+	for (GSTexture*& t : m_ab_scene)
+	{
+		delete t;
+		t = nullptr;
+	}
+	m_ab_scene_ready = m_ab_scene_kept = false;
 
 	delete m_merge;
 	delete m_weavebob;

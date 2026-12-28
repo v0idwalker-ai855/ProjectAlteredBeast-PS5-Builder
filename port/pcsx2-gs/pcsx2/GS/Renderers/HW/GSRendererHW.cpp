@@ -7977,12 +7977,32 @@ __ri void GSRendererHW::EmulateTextureSampler(const GSTextureCache::Target* rt, 
 		m_cached_ctx.CLAMP.MAXV);
 
 	const bool need_mipmap = IsMipMapDraw();
-	const bool shader_emulated_sampler = tex->m_palette || (tex->m_target && !m_conf.ps.shuffle && cpsm.fmt != 0) ||
+	// Altered Beast's status display, menus and texts: flat, blended by the texture's alpha, tested "greater" and written to depth, all of it
+	// after the scene. Nothing of the scene is drawn like that.
+	const bool ab_ui = !tex->m_target && rt && PRIM->ABE && m_context->ALPHA.C == 0 && m_vt.m_eq.q && m_vt.m_primclass == GS_TRIANGLE_CLASS && m_cached_ctx.TEST.ZTE &&
+	                   m_cached_ctx.TEST.ZTST == ZTST_GREATER && !m_cached_ctx.ZBUF.ZMSK && m_cached_ctx.TEX0.TCC;
+	if (ab_ui)
+		g_gs_device->AbKeepScene(rt->m_texture);
+	// The finished picture's way into the shown buffer, one to one. Half a pixel of the console's becomes half a pixel of ours, and the linear
+	// filter made a blur of that: whole pixels keep it sharp.
+	const bool ab_copy = tex->m_target && rt && !PRIM->ABE && m_vt.m_primclass == GS_SPRITE_CLASS && m_vt.m_max.p.y - m_vt.m_min.p.y > 400.0f &&
+	                     std::abs((m_vt.m_max.t.y - m_vt.m_min.t.y) - (m_vt.m_max.p.y - m_vt.m_min.p.y)) < 1.0f &&
+	                     std::abs((m_vt.m_max.t.x - m_vt.m_min.t.x) - (m_vt.m_max.p.x - m_vt.m_min.p.x)) < 1.0f;
+	if (ab_copy)
+	{
+		g_gs_device->AbSceneShown();
+	}
+	m_conf.ps.ab_ui = ab_ui && !need_mipmap && !tex->m_palette && !psm.depth && GSConfig.TextureFiltering == BiFiltering::Forced && GetUpscaleMultiplier() > 1.0f;
+
+	const bool shader_emulated_sampler = m_conf.ps.ab_ui || tex->m_palette || (tex->m_target && !m_conf.ps.shuffle && cpsm.fmt != 0) ||
 	                                     complex_wms_wmt || psm.depth || target_region;
+	// What writes depth is solid: smoke, light and shadows have nothing to gain from it.
+	m_conf.ps.ab_tex = !shader_emulated_sampler && !tex->m_target && !m_cached_ctx.ZBUF.ZMSK && m_vt.m_primclass == GS_TRIANGLE_CLASS && m_vt.IsLinear() &&
+	                   GSConfig.TextureFiltering == BiFiltering::Forced && GetUpscaleMultiplier() > 1.0f;
 	const bool can_trilinear = !tex->m_palette && !tex->m_target && !m_conf.ps.shuffle;
 	const bool trilinear_manual = need_mipmap && GSConfig.HWMipmap;
 
-	bool bilinear = m_vt.IsLinear();
+	bool bilinear = m_vt.IsLinear() && !ab_copy;
 	int trilinear = 0;
 	bool trilinear_auto = false; // Generate mipmaps if needed (basic).
 	switch (GSConfig.TriFilter)
@@ -8288,6 +8308,12 @@ __ri void GSRendererHW::EmulateTextureSampler(const GSTextureCache::Target* rt, 
 	const GSVector4 tc_oh_ts = GSVector4(1 / 16.0f, 1 / 16.0f, m_userhacks_tcoffset_x, m_userhacks_tcoffset_y) / WH.xyxy();
 	m_conf.cb_ps.TCOffsetHack = GSVector2(tc_oh_ts.z, tc_oh_ts.w);
 	m_conf.cb_vs.texture_scale = GSVector2(tc_oh_ts.x, tc_oh_ts.y);
+	if (ab_copy)
+	{
+		// a quarter of a pixel away from the border between two, so that rounding goes the same way all over the picture
+		m_conf.ps.tcoffsethack = 1;
+		m_conf.cb_ps.TCOffsetHack = GSVector2(0.25f / (miptw * scale), 0.25f / (mipth * scale));
+	}
 
 	// Only enable clamping in CLAMP mode. REGION_CLAMP will be done manually in the shader
 	m_conf.sampler.tau = (wms == CLAMP_REPEAT && !target_region);

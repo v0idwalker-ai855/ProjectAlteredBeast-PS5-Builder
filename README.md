@@ -7,8 +7,9 @@ Choose your settings on the PC, then create a complete **PPSA91988** folder read
 
 ![Files page](docs/screenshots/files.png)
 
-> **Status: early.** Version 0.1.0 starts and plays on a PS5, but slowly. Version 0.2.0 removes the cause we measured and adds the picture
-> options below. It passes our tests on a PC with the real game; its speed on the console is not confirmed yet. Please report with your log.
+> **Status: early.** Tested on a PS5 with firmware **14.23**, where the game starts and plays. Other firmware versions have not been tested.
+> Version 0.2.1 fixes the flicker frame generation left in the status bars, and sharpens the picture, the menus and the textures. Those last
+> changes passed our tests on a PC and are new on the console: please report with your log.
 
 ## What is this?
 
@@ -103,9 +104,10 @@ The game's own language is chosen in the builder.
 | --- | --- |
 | Quality | **Balanced** (4x, the default), Performance (3x), Quality (6x, close to 4K) or Ultra (8x). If the game slows down, go one step lower |
 | Upscaler | FSR 1 brings the picture to the PS5's 3840x2160 output. CAS or none are the other choices |
+| Smooth menus and text | Redraws the game's letters, icons and status bars along their edges, and sharpens the scene's textures seen from close by. The original textures are the source: no picture is replaced |
 | Aspect ratio | 4:3, 16:9, 16:10, 21:9 or 32:9. Wider ratios **show more of the scene**, they do not stretch it. The status bars and menus do get wider with the picture |
 | Fill the screen | For ultrawide monitors that stretch the PS5's 16:9 signal: the wide view then has the right shape on them |
-| Frame generation | The game draws 30 pictures a second, as on the PS2. This makes pictures in between on the GPU, for 60 or 120 a second. It adds a little delay (about 17 to 25 ms); turn it off for the quickest response |
+| Frame generation | The game draws 30 pictures a second, as on the PS2. This makes pictures in between on the GPU, for 60 or 120 a second. It adds a little delay (about 17 to 25 ms); turn it off for the quickest response. Status bars and texts are kept out of it, so they stay still |
 | 120 Hz output | Used when the display accepts it, otherwise 60 Hz. Takes effect at the next start |
 
 An older `userdata/settings.ini` keeps its own values, so choose the preset again after an update.

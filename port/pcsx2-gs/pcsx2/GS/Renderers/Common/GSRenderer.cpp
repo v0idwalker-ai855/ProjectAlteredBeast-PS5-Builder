@@ -243,6 +243,10 @@ bool GSRenderer::Merge(int field)
 		tex[0] = nullptr;
 	}
 
+	for (int i = 0; i < 2; i++)
+		if (tex[i])
+			g_gs_device->m_ab_shift = static_cast<int>(std::lround(dst[i].y - src_gs_read[i].y * tex[i]->GetHeight()));
+
 	const u32 c = (m_regs->BGCOLOR.U32[0] & 0x00FFFFFFu) | (m_regs->PMODE.ALP << 24);
 	g_gs_device->Merge(tex, src_gs_read, dst, fs, m_regs->PMODE, m_regs->EXTBUF, c);
 

@@ -48,6 +48,8 @@ set(SHADERS "shaders/common/ffx_a.h,shaders/common/ffx_cas.h")
 foreach(name cas fsr framegen convert imgui interlace merge present shadeboost tfx)
     string(APPEND SHADERS ",shaders/vulkan/${name}.glsl")
 endforeach()
+file(GLOB SHADER_FILES "${GSP}/bin/resources/shaders/vulkan/*.glsl")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${SHADER_FILES})  # a changed shader is put in again
 execute_process(COMMAND ${CMAKE_COMMAND} -DROOT=${GSP}/bin/resources -DFILES=${SHADERS} -DOUT=${CMAKE_BINARY_DIR}/gs_shaders.cpp -P ${PORT}/cmake/pcsx2-gs-shaders.cmake)
 # One processor, so one instruction set: PCSX2's per-ISA files are compiled once, for AVX2.
 add_library(ps2gs STATIC ${GSP_SOURCES} ${GSP_ISA_SOURCES} ${GSP_COMMON} "${GSP}/3rdparty/fmt/src/format.cc" "${CMAKE_BINARY_DIR}/gs_shaders.cpp"

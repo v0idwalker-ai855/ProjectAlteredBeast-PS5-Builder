@@ -4840,6 +4840,28 @@ bool GSDeviceVK::RunCompute(GSTexture* sTex, GSTexture* dTex, VkPipeline pipelin
 	return true;
 }
 
+#ifndef __PROSPERO__
+// AB_FG_DUMP=<folder>: what frame generation gets and makes, as raw RGBA, for looking at it on a PC
+static void DumpPicture(GSTexture* tex, const char* name)
+{
+	static const char* const folder = std::getenv("AB_FG_DUMP");
+	if (!folder)
+		return;
+	const GSVector4i rc(0, 0, tex->GetWidth(), tex->GetHeight());
+	std::unique_ptr<GSDownloadTexture> dl = g_gs_device->CreateDownloadTexture(rc.z, rc.w, GSTexture::Format::Color);
+	dl->CopyFromTexture(rc, tex, rc, 0);
+	dl->Flush();
+	if (!dl->Map(rc))
+		return;
+	if (std::FILE* f = std::fopen((std::string(folder) + "/" + name).c_str(), "ab"))
+	{
+		for (int y = 0; y < rc.w; y++)
+			std::fwrite(dl->GetMapPointer() + y * dl->GetMapPitch(), 4, rc.z, f);
+		std::fclose(f);
+	}
+}
+#endif
+
 u32 GSDeviceVK::FrameGenPush(GSTexture* tex, bool drawn)
 {
 	m_frame_gen.SetMode(g_frame_generation);
@@ -4862,7 +4884,21 @@ u32 GSDeviceVK::FrameGenPush(GSTexture* tex, bool drawn)
 	}
 	GSTextureVK* const vk = static_cast<GSTextureVK*>(tex);
 	vk->TransitionToLayout(GetCurrentCommandBuffer(), GSTextureVK::Layout::ShaderReadOnly);
-	const u32 pictures = m_frame_gen.Push(GetCurrentCommandBuffer(), vk->GetView(), tex->GetWidth(), tex->GetHeight(), drawn);
+	// the same picture before the game drew its status display and menus over it, when there is one
+	m_ab_size = tex->GetSize();
+	GSTextureVK* const scene = drawn && m_ab_scene_ready && m_ab_scene_shift[0] == m_ab_shift && m_ab_scene[0] && m_ab_scene[0]->GetSize() == tex->GetSize() ? static_cast<GSTextureVK*>(m_ab_scene[0]) : nullptr;
+	if (scene)
+		scene->TransitionToLayout(GetCurrentCommandBuffer(), GSTextureVK::Layout::ShaderReadOnly);
+#ifndef __PROSPERO__
+	if (drawn)
+		DumpPicture(tex, "full.raw"), DumpPicture(scene ? scene : tex, "scene.raw");
+	vk->TransitionToLayout(GetCurrentCommandBuffer(), GSTextureVK::Layout::ShaderReadOnly);
+	if (scene)
+		scene->TransitionToLayout(GetCurrentCommandBuffer(), GSTextureVK::Layout::ShaderReadOnly);
+#endif
+	if (drawn)
+		m_ab_scene_ready = false;
+	const u32 pictures = m_frame_gen.Push(GetCurrentCommandBuffer(), vk->GetView(), tex->GetWidth(), tex->GetHeight(), drawn, scene ? scene->GetView() : VK_NULL_HANDLE);
 	if (pictures)
 		return pictures;
 	Console.Error("Frame generation has no memory: off.");
@@ -4887,7 +4923,10 @@ GSTexture* GSDeviceVK::FrameGenPicture(GSTexture* tex, u32 index)
 	out->TransitionToLayout(cmd, GSTextureVK::Layout::ComputeReadWriteImage);
 	m_frame_gen.Generate(cmd, index, out->GetView());
 	out->SetState(GSTexture::State::Dirty);
-	out->TransitionToLayout(cmd, GSTextureVK::Layout::ShaderReadOnly);
+#ifndef __PROSPERO__
+	DumpPicture(out, "made.raw");
+#endif
+	out->TransitionToLayout(GetCurrentCommandBuffer(), GSTextureVK::Layout::ShaderReadOnly);
 	return out;
 }
 
@@ -5095,6 +5134,8 @@ VkShaderModule GSDeviceVK::GetTFXFragmentShader(const GSHWDrawConfig::PSSelector
 	AddMacro(ss, "PS_A_MASKED", sel.a_masked);
 	AddMacro(ss, "PS_FBA", sel.fba);
 	AddMacro(ss, "PS_LTF", sel.ltf);
+	AddMacro(ss, "PS_AB_UI", sel.ab_ui);
+	AddMacro(ss, "PS_AB_TEX", sel.ab_tex);
 	AddMacro(ss, "PS_AUTOMATIC_LOD", sel.automatic_lod);
 	AddMacro(ss, "PS_MANUAL_LOD", sel.manual_lod);
 	AddMacro(ss, "PS_COLCLIP", sel.colclip);
