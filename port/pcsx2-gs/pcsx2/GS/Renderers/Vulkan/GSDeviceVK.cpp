@@ -2982,6 +2982,7 @@ std::unique_ptr<GSDownloadTexture> GSDeviceVK::CreateDownloadTexture(u32 width, 
 
 void GSDeviceVK::CopyRect(GSTexture* sTex, GSTexture* dTex, const GSVector4i& r, u32 destX, u32 destY)
 {
+	dTex->m_ab_rev++;
 	// Empty rect, abort copy.
 	if (r.rempty())
 	{
@@ -3249,6 +3250,8 @@ void GSDeviceVK::BeginRenderPassForStretchRect(
 void GSDeviceVK::DoStretchRect(GSTextureVK* sTex, const GSVector4& sRect, GSTextureVK* dTex, const GSVector4& dRect,
 	VkPipeline pipeline, Filter filter, bool allow_discard)
 {
+	if (dTex)
+		dTex->m_ab_rev++;
 	if (sTex->GetLayout() != GSTextureVK::Layout::ShaderReadOnly)
 	{
 		// can't transition in a render pass
@@ -4900,8 +4903,13 @@ u32 GSDeviceVK::FrameGenPush(GSTexture* tex, bool drawn)
 		scene->TransitionToLayout(GetCurrentCommandBuffer(), GSTextureVK::Layout::ShaderReadOnly);
 #endif
 	if (drawn)
+	{
+		if (!scene)
+			m_ab_made[0].clear(), m_ab_cut[0] = false;
 		m_ab_scene_ready = false;
+	}
 	const u32 pictures = m_frame_gen.Push(GetCurrentCommandBuffer(), vk->GetView(), tex->GetWidth(), tex->GetHeight(), drawn, scene ? scene->GetView() : VK_NULL_HANDLE);
+	m_ab_times = m_frame_gen.Times();
 	if (pictures)
 		return pictures;
 	Console.Error("Frame generation has no memory: off.");
@@ -4924,7 +4932,17 @@ GSTexture* GSDeviceVK::FrameGenPicture(GSTexture* tex, u32 index)
 	VkCommandBuffer cmd = GetCurrentCommandBuffer();
 	GSTextureVK* const out = static_cast<GSTextureVK*>(m_frame_gen_out);
 	out->TransitionToLayout(cmd, GSTextureVK::Layout::ComputeReadWriteImage);
-	m_frame_gen.Generate(cmd, index, out->GetView());
+	GSTextureVK* between = nullptr;
+	if (!m_ab_made[0].empty())
+	{
+		size_t near = 0;
+		for (size_t k = 1; k < m_ab_made[0].size(); k++)
+			if (std::abs(m_ab_made[0][k] - m_frame_gen.Phase(index)) < std::abs(m_ab_made[0][near] - m_frame_gen.Phase(index)))
+				near = k;
+		between = static_cast<GSTextureVK*>(m_ab_between[0][near]);
+		between->TransitionToLayout(cmd, GSTextureVK::Layout::ShaderReadOnly);
+	}
+	m_frame_gen.Generate(cmd, index, out->GetView(), between ? between->GetView() : VK_NULL_HANDLE, m_ab_cut[0]);
 	out->SetState(GSTexture::State::Dirty);
 #ifndef __PROSPERO__
 	DumpPicture(out, "made.raw");
@@ -6166,6 +6184,8 @@ GSTextureVK* GSDeviceVK::SetupPrimitiveTrackingDATE(GSHWDrawConfig& config)
 
 void GSDeviceVK::RenderHW(GSHWDrawConfig& config)
 {
+	if (config.rt)
+		config.rt->m_ab_rev++;
 	const GSVector2i rtsize(config.rt ? config.rt->GetSize() : config.ds->GetSize());
 	GSTextureVK* draw_rt = config.ps.HasColorROV() ? nullptr : static_cast<GSTextureVK*>(config.rt);
 	GSTextureVK* draw_ds = config.ps.HasDepthROV() ? nullptr : static_cast<GSTextureVK*>(config.ds);

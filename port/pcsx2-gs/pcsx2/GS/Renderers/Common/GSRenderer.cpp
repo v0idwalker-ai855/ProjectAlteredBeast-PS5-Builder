@@ -706,13 +706,44 @@ void GSRenderer::VSync(u32 field, bool registers_written, bool idle_frame)
 		{
 		// The game makes its pictures at the display's own rate, near enough. Once some of them queue up they never leave by themselves: every
 		// one then waits for its turn, and the game and its sound with it. A made picture is left out then, and the queue is gone.
-		static u32 waited = 0, owed = 0, since_left_out = 1000, last_owed = 0, left_out = 0, shown = 0;
-		since_left_out++;
-		if (waited >= 3)
+		// Pictures waiting for the display are no harm in themselves: they carry a scene that takes longer over the next refresh. Harm is
+		// when the game has to wait, so it is the game's next refresh, handed over already, that asks for one picture less.
+		static u32 behind = 0, owed = 0, left_out = 0, shown = 0;
+		if (picture == 0)
 		{
-			// again so soon: this resolution is more than the graphics chip can do with that many pictures, so leave out more of them
-			owed = last_owed = since_left_out < 40 ? std::min(last_owed + 1, 3u) : 1;
-			waited = 0;
+			const u32 waiting = g_refreshes_waiting.load(std::memory_order_relaxed);
+			behind = waiting >= 2 ? behind + 1 : 0;
+			owed = (waiting >= 3 || behind >= 2) ? 1 : 0;
+#ifndef __PROSPERO__
+			static const char* const dump = std::getenv("AB_FG_DUMP"); // every picture, whatever this PC can do
+			if (dump)
+				owed = 0;
+#endif
+			// More than one in eight left out for two seconds: more than the graphics chip can do. Half as many pictures at an even pace
+			// look better than most of them at an uneven one. Tried again later, and later still each time that does not hold.
+			static u32 refreshes = 0, lost = 0, half_left = 0, half_length = 600;
+			static bool half = false;
+#ifndef __PROSPERO__
+			static const bool try_half = std::getenv("AB_FG_HALF") != nullptr;
+			if (try_half)
+				half = true, half_left = 1000;
+#endif
+			lost += owed;
+			if (half && --half_left == 0)
+				half = false, refreshes = lost = 0;
+			if (++refreshes >= 120)
+			{
+				if (!half && g_frame_generation >= 120 && lost * 4 > refreshes)
+				{
+					half = true, half_left = half_length;
+					half_length = std::min(half_length * 2, 7200u);
+					std::fprintf(stderr, "[framegen] %u of 240 pictures left out: 60 a second, each twice, for %u s\n", lost, half_left / 60);
+				}
+				else if (!half && !lost && half_length > 600)
+					half_length -= 60;
+				refreshes = lost = 0;
+			}
+			g_gs_device->FrameGenHalf(half);
 		}
 		if (++shown == 1200)
 		{
@@ -720,12 +751,11 @@ void GSRenderer::VSync(u32 field, bool registers_written, bool idle_frame)
 				std::fprintf(stderr, "[framegen] %u of 1200 pictures left out: the display had enough of them\n", left_out);
 			shown = left_out = 0;
 		}
-		if (owed && whole && !blank_frame && g_gs_device->FrameGenMade(picture))
+		if (owed && !std::getenv("AB_FG_DUMP") && whole && !blank_frame && g_gs_device->FrameGenMade(picture))
 		{
-			owed--, left_out++, since_left_out = 0;
+			owed--, left_out++;
 			continue;
 		}
-		const auto turn = std::chrono::steady_clock::now();
 		GSTexture* current = (whole && !blank_frame) ? g_gs_device->FrameGenPicture(whole, picture) : whole;
 		if (current && !blank_frame)
 		{
@@ -779,7 +809,6 @@ void GSRenderer::VSync(u32 field, bool registers_written, bool idle_frame)
 			GPUPipelineStatistics gpu_stats = g_gs_device->GetAndResetAccumulatedGPUPipelineStatistics();
 			PerformanceMetrics::OnGPUPresent(gpu_time, gpu_stats.vs_invocations, gpu_stats.ps_invocations);
 		}
-		waited = std::chrono::steady_clock::now() - turn > std::chrono::microseconds(5500) ? waited + 1 : 0;
 		} // each picture of this refresh
 
 		PerformanceMetrics::Update(registers_written, fb_sprite_frame, false);

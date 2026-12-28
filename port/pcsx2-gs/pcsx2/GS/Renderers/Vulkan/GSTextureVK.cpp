@@ -331,6 +331,7 @@ void GSTextureVK::UpdateFromBuffer(VkCommandBuffer cmdbuf, int level, u32 x, u32
 
 bool GSTextureVK::Update(const GSVector4i& r, const void* data, int pitch, int layer)
 {
+	m_ab_rev++;
 	if (layer >= m_mipmap_levels)
 		return false;
 
@@ -410,6 +411,7 @@ bool GSTextureVK::Update(const GSVector4i& r, const void* data, int pitch, int l
 
 bool GSTextureVK::Map(GSMap& m, const GSVector4i* r, int layer)
 {
+	m_ab_rev++;
 	if (layer >= m_mipmap_levels || IsCompressedFormat())
 		return false;
 

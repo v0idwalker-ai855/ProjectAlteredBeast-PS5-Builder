@@ -504,6 +504,7 @@ private:
 	GSTexture* m_frame_gen_out = nullptr;
 	u32 FrameGenPush(GSTexture* tex, bool drawn) final;
 	bool FrameGenMade(u32 index) final { return m_frame_gen.Mode() && m_frame_gen.Wants(index); }
+	void FrameGenHalf(bool half) final { m_frame_gen.SetHalf(half); }
 	GSTexture* FrameGenPicture(GSTexture* tex, u32 index) final;
 
 	VkSampler GetSampler(GSHWDrawConfig::SamplerSelector ss);

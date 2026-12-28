@@ -18,6 +18,7 @@
 #include <cstdint>
 #include <functional>
 #include <string>
+#include <vector>
 
 class FrameGen
 {
@@ -28,6 +29,7 @@ public:
 	bool Ready() const { return m_device != VK_NULL_HANDLE; }
 
 	void SetMode(int pictures); // 0 (or 30) = off, 60, 120. 120 = two presents per refresh, for a 119.88 Hz output
+	void SetHalf(bool half) { m_half = half; } // at 120: both presents of a refresh show the same picture
 	int Mode() const { return m_mode; }
 
 	// `drawn`: the game wrote the picture in this refresh. The picture may still be the same one: that is measured and learned.
@@ -36,12 +38,15 @@ public:
 	std::uint32_t Push(VkCommandBuffer cmd, VkImageView picture, std::uint32_t width, std::uint32_t height, bool drawn, VkImageView scene = VK_NULL_HANDLE);
 	bool Wants(std::uint32_t i) const { return m_phase[i & 1] < 0.999f; }
 	float Phase(std::uint32_t i) const { return m_phase[i & 1]; }
-	void Generate(VkCommandBuffer cmd, std::uint32_t i, VkImageView out);
+	// `between`: the scene as it is at that moment, drawn by the renderer itself; only the status display has to be put over it then.
+	// `cut`: the two pictures are of different places, there is nothing between them.
+	void Generate(VkCommandBuffer cmd, std::uint32_t i, VkImageView out, VkImageView between = VK_NULL_HANDLE, bool cut = false);
+	std::vector<float> Times() const; // the phases to come for the next picture, if it stays as long as this one
 
 	void Reset(); // forget the pictures: a loaded state, a menu over the game, another resolution
 
 private:
-	enum Pass { COPY, LUMA, COMPARE, DOWN, MOTION, SMOOTH, STATS, DECIDE, DISPLAY, SPLAT, SELECT, CALM, SYNTH, PASSES };
+	enum Pass { COPY, LUMA, COMPARE, DOWN, MOTION, SMOOTH, STATS, DECIDE, DISPLAY, SPLAT, SELECT, CALM, SYNTH, COMPOSE, PASSES };
 	static constexpr int LEVELS = 5, RING = 16;
 	struct Image { VkImage image = VK_NULL_HANDLE; VkDeviceMemory memory = VK_NULL_HANDLE; VkImageView view = VK_NULL_HANDLE; std::uint32_t w = 0, h = 0; };
 	struct Buffer { VkBuffer buffer = VK_NULL_HANDLE; VkDeviceMemory memory = VK_NULL_HANDLE; std::uint32_t* map = nullptr; };
@@ -80,6 +85,7 @@ private:
 	bool m_fresh = false; // the images were just made: their layout is still undefined
 
 	int m_mode = 0;
+	bool m_half = false;
 	int m_now = 0, m_held = 0;       // m_held: how many pictures are kept (0..2)
 	bool m_motion = false;           // F and B are for the two pictures kept
 	std::uint32_t m_age = 0;         // refreshes since the current picture came

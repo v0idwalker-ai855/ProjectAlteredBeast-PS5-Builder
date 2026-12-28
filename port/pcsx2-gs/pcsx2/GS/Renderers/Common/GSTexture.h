@@ -23,6 +23,7 @@ MARK_ENUM_AS_FLAGS(TextureUsage);
 class GSTexture
 {
 public:
+	u32 m_ab_rev = 0; // how often its pixels were changed (AbScene)
 	struct GSMap
 	{
 		u8* bits;

@@ -733,6 +733,7 @@ void vsync(const PrivRegs& regs)
 	const std::uint64_t csr = regs.field ? 0 : 0x2000;
 	std::memcpy(g_registers + 0x1000, &csr, 8);
 	count_vsync();
+	g_refreshes_waiting = ps2::gs::presents_waiting();
 	GSvsync(static_cast<u32>(regs.field), true);
 }
 
