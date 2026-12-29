@@ -78,12 +78,11 @@ Copie des fichiers
 Ce dossier contient déjà PPSA91988. Choisissez-en un autre ou déplacez-le.
 Ce disque n'est pas pris en charge. Il faut Altered Beast pour PS2, Europe (SLES-53024).
 Impossible d'écrire les fichiers. Reste-t-il assez d'espace libre ?
-Image de couverture (facultatif)
-Votre propre image pour l'écran d'accueil de la PS5. Sinon, celle du projet est utilisée.
+Couverture · Musique
+L'écran d'accueil de la PS5 utilise l'image et la musique du menu de votre propre disque. Elles en sont extraites sur ce PC.
 Suivant
 Retour
 Couverture
-Musique (facultatif)
 Musique
 Qualité
 Performances

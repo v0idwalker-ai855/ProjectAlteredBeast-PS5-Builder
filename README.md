@@ -10,6 +10,10 @@ Choose your settings on the PC, then create a complete **PPSA91988** folder read
 > **Status: early.** Tested on a PS5 with firmware **14.23**, where the game starts and plays. Other firmware versions have not been tested.
 > Version 0.2.3 has been played on that console. Please report how it runs on yours, with your log.
 >
+> **New in 0.2.4**
+> - The picture and the music on the PS5's home screen come from your own disc: the builder takes them from it on your PC
+> - The picture is redrawn for 4K by a small neural network that is part of the builder ([Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN)). Nothing is sent anywhere
+>
 > **New in 0.2.3**
 > - Frame generation is the one of [PS5SX2](https://github.com/Swordpdf/PS5SX2) now (FSR 3's optical flow): fewer graphics errors than before
 > - Status bars, texts and icons are kept out of it, and the pictures it makes are as sharp as the game's own
@@ -42,8 +46,8 @@ rights holder**.
 
 Read [LEGAL.md](LEGAL.md) before you use or share this project. Rights holders will find there how to reach us.
 
-The icon and the backgrounds are original drawings, made by [`ps5/make_art.py`](ps5/make_art.py). The game's cover and music are not included.
-A picture or music you choose is converted on your PC and only goes into your folder: do not add it to this repository or to a release.
+The builder makes the title's icon, backgrounds and home screen music from **your disc image**, on your PC. They only go into your folder: do not
+add them to this repository or to a release. The drawings that are here are original ([`ps5/make_art.py`](ps5/make_art.py)).
 
 ## What you need
 
@@ -65,12 +69,9 @@ A picture or music you choose is converted on your PC and only goes into your fo
 | Page | What to do |
 | --- | --- |
 | Files | Drop your `.iso` into the window and choose the output folder |
-| Cover | Optional: a picture and music of your own, for the PS5's home screen |
+| Cover | Shows the picture and plays the music that the PS5's home screen gets from your disc. Nothing to choose |
 | Graphics, Picture, Controls, Camera, General | The settings the game starts with. You can change them later on the console |
 | Build | Press **Create PS5 folder**. Your disc's program is translated and compiled on your PC, which takes several minutes |
-
-A `cover.jpg` or `.png` and a `music.mp3` or `.wav` beside the program or the `.iso` are taken by themselves. On the PS5 a song longer than 85
-seconds is cut there.
 
 ### 3. Copy it to the PS5
 

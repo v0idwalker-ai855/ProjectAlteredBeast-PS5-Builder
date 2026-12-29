@@ -19,8 +19,8 @@ ProjectAlteredBeast-PS5-Builder as a whole is under the GNU General Public Licen
 | [FidelityFX Super Resolution 1](https://github.com/GPUOpen-Effects/FidelityFX-FSR) | AMD | MIT | The upscaler (`port/pcsx2-gs/bin/resources/shaders/vulkan/fsr.glsl`) |
 | [FidelityFX SDK 2.3 (FSR 3)](https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK) | AMD; changed by Swordpdf | MIT | Optical flow and interpolation shaders of frame generation |
 | [stb](https://github.com/nothings/stb) | Sean Barrett | Public domain / MIT | Text on the console; pictures in the builder |
-| [dr_mp3](https://github.com/mackron/dr_libs) | David Reid | Public domain / MIT-0 | Music in the builder |
 | [LibAtrac9](https://github.com/Thealexbarney/LibAtrac9) | Alex Barney | MIT | Tables of the encoder for the home screen's music |
+| [Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN) | Xintao Wang and others | BSD-3-Clause | The network `realesr-general-x4v3` (`builder/upscale.bin`), which redraws the disc's picture for 4K |
 | [Noto fonts](https://notofonts.github.io) | The Noto Project Authors, Adobe | SIL Open Font License 1.1 | Letters on the console (`ps5/text_data.inc`, cut down to the glyphs used) |
 
 What was changed in `port`: search for `__PROSPERO__`, `ORBIS_VULKAN` and `AB_SETTINGS`.

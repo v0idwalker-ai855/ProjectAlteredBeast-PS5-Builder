@@ -7,6 +7,10 @@ Crea **Altered Beast** (el juego de PlayStation 2 de 2005) como título homebrew
 > **Estado: inicial.** Probado en una PS5 con firmware **14.23**, donde el juego arranca y se juega. No se ha probado en otros firmwares.
 > La versión 0.2.3 se ha jugado en esa consola. Cuéntanos cómo funciona en la tuya y adjunta tu registro.
 >
+> **Novedades de la 0.2.4**
+> - La imagen y la música de la pantalla de inicio de la PS5 salen de tu propio disco: el builder las saca de él en tu PC
+> - Una pequeña red neuronal incluida en el builder redibuja la imagen para 4K ([Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN)). No se envía nada a internet
+>
 > **Novedades de la 0.2.3**
 > - La generación de fotogramas es ahora la de [PS5SX2](https://github.com/Swordpdf/PS5SX2) (flujo óptico de FSR 3): menos fallos gráficos que antes
 > - Las barras, los textos y los iconos quedan fuera, y las imágenes creadas son tan nítidas como las del juego
@@ -59,12 +63,11 @@ Lee [LEGAL.md](LEGAL.md#español) antes de usar o compartir este proyecto. Ahí 
 | Página | Qué hacer |
 | --- | --- |
 | Archivos | Suelta tu `.iso` en la ventana y elige la carpeta de destino |
-| Portada | Opcional: una imagen y música tuyas para la pantalla de inicio de la PS5 |
+| Portada | Muestra la imagen y toca la música que la PS5 tendrá en su pantalla de inicio, sacadas de tu disco. No hay nada que elegir |
 | Gráficos, Controles, Cámara, General | Los ajustes con los que empieza el juego. Luego puedes cambiarlos en la consola |
 | Crear | Pulsa **Crear carpeta para PS5**. El programa de tu disco se traduce y compila en tu PC: tarda varios minutos |
 
-Si hay un `cover.jpg` o `.png` y un `music.mp3` o `.wav` junto al programa o al `.iso`, se usan solos. En la PS5, una canción de más de 85
-segundos se corta ahí. La carátula y la música del juego no están incluidas; las tuyas no deben subirse aquí.
+La imagen y la música se crean en tu PC y solo van a tu carpeta. No están incluidas aquí y no deben subirse a este repositorio.
 
 ### 3. Cópialo a la PS5
 

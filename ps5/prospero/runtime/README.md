@@ -31,7 +31,7 @@ Il recorder, i checkpoint e le statistiche sono nel core ReXGlue. Gli eventi
 di allocazione vanno in memoria statica; metriche e snapshot audio sono
 scritti dal thread di monitoraggio. La destinazione del crash viene aperta
 dal CRT prima dei costruttori. Contratti, frequenze e limiti sono descritti
-in [DIAGNOSTICA-v3.8.md](../DIAGNOSTICA-v3.8.md); i test e i report della 3.8
+in DIAGNOSTICA-v3.8.md; i test e i report della 3.8
 sono in `prospero/tests` e `prospero/validation`.
 
 Le sezioni seguenti documentano i componenti mantenuti dalle revisioni
@@ -170,8 +170,8 @@ record sbagliato, la variante locale conserva entrambi i record corretti.
 La riga `FAIL` relativa a questo originale nella capture è il fallimento atteso
 che dimostra la regressione; il runner completo termina con codice 0.
 
-[Rapporto e comandi esatti](../validation/thread-stacks-v3.4.json) e
-[stdout/stderr della prova finale](../validation/thread-stacks-v3.4-host.txt)
+Rapporto e comandi esatti e
+stdout/stderr della prova finale
 registrano gli hash dei sorgenti verificati e dell'oggetto compilato per PS5.
 I test host eseguono pthread Linux su mapping reali del modello SDK: non provano
 il budget di memoria diretta, gli export delle API o lo scheduler della console.

@@ -78,12 +78,11 @@ Copiando archivos
 Esa carpeta ya tiene PPSA91988. Elige otra o muévela.
 Este no es el disco compatible. Debe ser Altered Beast para PS2, Europa (SLES-53024).
 No se pudieron escribir los archivos. ¿Hay espacio libre suficiente?
-Imagen de portada (opcional)
-Tu propia imagen para la pantalla de inicio de la PS5. Si no eliges, se usa la del proyecto.
+Portada · Música
+La pantalla de inicio de la PS5 usa la imagen y la música del menú de tu propio disco. Se sacan de él en este PC.
 Siguiente
 Atrás
 Portada
-Música (opcional)
 Música
 Calidad
 Rendimiento

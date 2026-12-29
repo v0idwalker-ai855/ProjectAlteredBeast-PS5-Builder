@@ -78,12 +78,11 @@ Menyalin berkas
 Folder ini sudah berisi PPSA91988. Pilih yang lain atau pindahkan.
 Disk ini tidak didukung. Harus Altered Beast untuk PS2, Eropa (SLES-53024).
 Berkas tidak dapat ditulis. Apakah ruang kosong cukup?
-Gambar sampul (opsional)
-Gambarmu sendiri untuk layar utama PS5. Jika kosong, gambar proyek yang dipakai.
+Sampul · Musik
+Layar utama PS5 memakai gambar dan musik menu dari diskmu sendiri. Keduanya diambil di PC ini.
 Lanjut
 Kembali
 Sampul
-Musik (opsional)
 Musik
 Kualitas
 Performa

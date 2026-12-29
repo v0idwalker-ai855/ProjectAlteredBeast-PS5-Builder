@@ -83,7 +83,6 @@ b_cover_info
 b_next
 b_back
 b_cover_short
-b_music
 b_music_short
 preset
 p_performance
